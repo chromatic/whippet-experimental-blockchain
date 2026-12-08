@@ -111,7 +111,7 @@ There are two fee floors. They differ by a factor of 10.
 | Falcon, 2 parts (700-byte signature) | 1,787 bytes | 178,700 koinu | 1,787,000 koinu |
 | Dilithium2, 3 parts | 4,004 bytes | 400,400 koinu | 4,004,000 koinu (0.04004 WHT) |
 
-A reveal that pays only the relay minimum relays but isn't mined by default miners (`-blockmintxfee`). The functional test checks this against a real miner. So `createpqreveal` defaults to the miner rate. It takes `feeperkb` if you want another.
+A reveal that pays only the relay minimum relays but isn't mined by default miners (`-blockmintxfee`). The functional test checks this against a real miner. So `createpqreveal` defaults to the miner rate. That is the built-in default of `-blockmintxfee`, not the value your node was started with. If your miners set a different floor, pass `feeperkb`.
 
 The 1,675-byte figure matches the mainnet reveal in block 720466. Its wallet entry receives 0.98325 WHT from a 1.0 WHT carrier, which is a fee of 0.01675 WHT. TX_C is smaller: a mainnet one with a payment, change, the commitment, and one carrier is 305 bytes, so a Falcon commit-and-reveal pair costs about 0.02 WHT in fees and takes about 1,980 bytes.
 
