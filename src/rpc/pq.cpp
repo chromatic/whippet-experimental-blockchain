@@ -45,18 +45,13 @@ typedef std::vector<unsigned char> Bytes;
 /** The BIP's stated minimum for one carrier output (1 DOGE). Also enough to fund the reveal. */
 const CAmount PQ_MIN_CARRIER_VALUE = COIN;
 
-// "falcon512 or dilithium2", "a, b, or c" for three or more.
+// "falcon512 or dilithium2"
 std::string SchemeChoices()
 {
     const std::vector<PQScheme>& all = PQAllSchemes();
     std::string out;
-    for (size_t i = 0; i < all.size(); i++) {
-        if (i > 0)
-            out += (all.size() > 2 ? ", " : " ");
-        if (i > 0 && i + 1 == all.size())
-            out += "or ";
-        out += PQSchemeName(all[i]);
-    }
+    for (size_t i = 0; i < all.size(); i++)
+        out += (i ? " or " : "") + std::string(PQSchemeName(all[i]));
     return out;
 }
 
@@ -294,8 +289,9 @@ UniValue createpqcarrier(const JSONRPCRequest& request)
     }
 
     const size_t parts = PQCarrierPartCount(payload);
-    // Divide instead of multiplying: parts * value can pass the range of an int64.
-    if (tx.vout[0].nValue < nHardDustLimit || value > (tx.vout[0].nValue - nHardDustLimit) / (CAmount)parts)
+    // Divide instead of multiplying, because parts * value can pass the range of an int64.
+    // value is at least PQ_MIN_CARRIER_VALUE here, so the divisor is never zero.
+    if (tx.vout[0].nValue < nHardDustLimit || (CAmount)parts > (tx.vout[0].nValue - nHardDustLimit) / value)
         throw JSONRPCError(RPC_INVALID_PARAMETER,
             strprintf("The first output (%s) is too small to pay for %u carriers of %s and stay above dust",
                       FormatMoney(tx.vout[0].nValue), parts, FormatMoney(value)));
