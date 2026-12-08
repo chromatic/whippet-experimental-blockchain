@@ -38,7 +38,32 @@ Pushes are minimal: an empty chunk is `OP_0`, up to 75 bytes is a direct push, u
 - Carrier output value: the BIP's rule says at least 1 DOGE per output (line 297), but its Raccoon-G example uses 0.1 DOGE (line 462). Both mainnet Falcon carriers are 1.0 WHT. The BIP is inconsistent, so we follow the stated rule and document the example.
 - TX_R scriptSigs in the two mainnet Falcon pairs are 1,583 and 1,588 bytes, under the 1,650 standard limit. I re-read both from `blk00002.dat` of a synced node on 2026-12-08. The OP_RETURN holds the commitment in digest byte order (the wallet shows it reversed), and `SHA256(chunks)` equals it in both pairs.
 
+## Policy
+
+Phase 1 changes no policy code. `src/test/pq_policy_tests.cpp` proves that the transactions are standard as the tree stands. It also fails if someone tightens the scriptSig limit or the dust check.
+
+- **The commitment output** is 38 bytes. The OP_RETURN relay limit is 83, so it fits with 45 to spare. Only one OP_RETURN output per transaction is standard, so one commitment per TX_C.
+- **A reveal scriptSig** is at most 1,594 bytes (a full 1,560-byte part plus pushes), under the 1,650 limit. The limit is exact: a 1,650-byte scriptSig is standard and a 1,651-byte one fails with `scriptsig-size`. The two mainnet reveals (1,583 and 1,588 bytes) pass.
+- **Relay also inspects the redeem script** (`AreInputsStandard`). Five drops and `OP_TRUE` have no sigops, so a reveal passes.
+- **Dust has two thresholds here**, and the plan named neither correctly.
+  - The hard limit is `DEFAULT_HARD_DUST_LIMIT`, 100,000 koinu (0.001 WHT). An output below it makes the transaction non-standard (`dust`).
+  - The soft limit is `DEFAULT_DUST_LIMIT`, 1,000,000 koinu (0.01 WHT). An output below it is standard but adds the limit to the minimum fee, once per output.
+  - The BIP's stated carrier minimum is 1 DOGE, which is 100 times the soft limit. We use 1 WHT per carrier.
+
+### What a reveal pays
+
+There are two fee floors, and they differ by a factor of 10.
+
+| Reveal | Size | Relay minimum (0.001 WHT/kB) | Default miner minimum (0.01 WHT/kB) |
+|---|---|---|---|
+| Falcon, 1 part (657-byte signature) | 1,675 bytes | 167,500 koinu | 1,675,000 koinu (0.01675 WHT) |
+| Falcon, 2 parts (700-byte signature) | 1,787 bytes | 178,700 koinu | 1,787,000 koinu |
+| Dilithium2, 3 parts | 4,004 bytes | 400,400 koinu | 4,004,000 koinu (0.04004 WHT) |
+
+A reveal that pays only the relay minimum relays but isn't mined by default miners (`-blockmintxfee`). The 1,675-byte figure matches the mainnet reveal in block 720466: its wallet entry receives 0.98325 WHT from a 1.0 WHT carrier, which is a fee of 0.01675 WHT. So `createpqreveal` (Task 6) should default to the miner rate, not the relay rate.
+
+The sizes are from the test's own one-input, one-output reveal. Sizes and fees are for the minimum shape. A real reveal with more outputs is a little larger.
+
 ## Still to settle
 
-- Locate a Dilithium2 TX_R through a public explorer and check it against ML-DSA-44 once Task 2 lands.
-- Dust threshold (Task 5).
+- Locate a Dilithium2 TX_R through a public explorer and check it against ML-DSA-44.
