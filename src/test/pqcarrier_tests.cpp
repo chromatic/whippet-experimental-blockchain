@@ -11,6 +11,7 @@
 #include "pubkey.h"
 #include "script/script.h"
 #include "script/standard.h"
+#include "test/pq_test_util.h"
 #include "test/test_bitcoin.h"
 #include "utilstrencodings.h"
 
@@ -24,24 +25,8 @@ namespace {
 
 typedef std::vector<unsigned char> Bytes;
 
-// A byte pattern that changes across 256-byte and 520-byte boundaries, so a
-// chunking mistake moves a byte somewhere the comparison notices.
-Bytes Pattern(size_t n, unsigned char seed)
-{
-    Bytes b(n);
-    for (size_t i = 0; i < n; i++)
-        b[i] = (unsigned char)(seed + i * 7 + i / 256);
-    return b;
-}
-
-PQPayload MakePayload(PQScheme scheme, size_t sigLen)
-{
-    PQPayload p;
-    p.scheme = scheme;
-    p.pubkey = Pattern(PQPubKeySize(scheme), 0x11);
-    p.sig = Pattern(sigLen, 0x77);
-    return p;
-}
+using pqtest::MakePayload;
+using pqtest::Pattern;
 
 bool SamePayload(const PQPayload& a, const PQPayload& b)
 {

@@ -20,6 +20,7 @@
 #include "script/script.h"
 #include "script/standard.h"
 #include "serialize.h"
+#include "test/pq_test_util.h"
 #include "test/test_bitcoin.h"
 #include "utilstrencodings.h"
 #include "validation.h"
@@ -38,29 +39,8 @@ typedef std::vector<unsigned char> Bytes;
 
 const CAmount CARRIER_VALUE = COIN; // the BIP's stated minimum: 1 DOGE per carrier output
 
-Bytes Pattern(size_t n, unsigned char seed)
-{
-    Bytes b(n);
-    for (size_t i = 0; i < n; i++)
-        b[i] = (unsigned char)(seed + i * 7 + i / 256);
-    return b;
-}
-
-PQPayload MakePayload(PQScheme scheme, size_t sigLen)
-{
-    PQPayload p;
-    p.scheme = scheme;
-    p.pubkey = Pattern(PQPubKeySize(scheme), 0x11);
-    p.sig = Pattern(sigLen, 0x77);
-    return p;
-}
-
-CScript P2PKH()
-{
-    CScript s;
-    s << OP_DUP << OP_HASH160 << ParseHex("00112233445566778899aabbccddeeff00112233") << OP_EQUALVERIFY << OP_CHECKSIG;
-    return s;
-}
+using pqtest::MakePayload;
+using pqtest::P2PKH;
 
 // A funding input with a normal push-only scriptSig, and one payment output.
 CMutableTransaction BaseTx()
