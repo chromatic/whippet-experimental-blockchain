@@ -116,22 +116,10 @@ PQPayload ParsePayload(const UniValue& scheme, const UniValue& pub, const UniVal
 
 int ParseHashType(const std::string& s)
 {
-    static const struct {
-        const char* name;
-        int type;
-    } types[] = {
-        {"ALL", SIGHASH_ALL},
-        {"NONE", SIGHASH_NONE},
-        {"SINGLE", SIGHASH_SINGLE},
-        {"ALL|ANYONECANPAY", SIGHASH_ALL | SIGHASH_ANYONECANPAY},
-        {"NONE|ANYONECANPAY", SIGHASH_NONE | SIGHASH_ANYONECANPAY},
-        {"SINGLE|ANYONECANPAY", SIGHASH_SINGLE | SIGHASH_ANYONECANPAY},
-    };
-    for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
-        if (s == types[i].name)
-            return types[i].type;
-    }
-    throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid hash type '" + s + "'");
+    int type;
+    if (!ParseSighashName(s, type))
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid hash type '" + s + "'");
+    return type;
 }
 
 } // namespace
