@@ -285,12 +285,12 @@ UniValue createpqcarrier(const JSONRPCRequest& request)
     }
 
     const size_t parts = PQCarrierPartCount(payload);
-    const CAmount total = (CAmount)parts * value;
-    if (tx.vout[0].nValue < total + nHardDustLimit)
+    // Divide instead of multiplying: parts * value can pass the range of an int64.
+    if (tx.vout[0].nValue < nHardDustLimit || value > (tx.vout[0].nValue - nHardDustLimit) / (CAmount)parts)
         throw JSONRPCError(RPC_INVALID_PARAMETER,
             strprintf("The first output (%s) is too small to pay for %u carriers of %s and stay above dust",
                       FormatMoney(tx.vout[0].nValue), parts, FormatMoney(value)));
-    tx.vout[0].nValue -= total;
+    tx.vout[0].nValue -= (CAmount)parts * value;
 
     const uint256 commitment = PQCommitment(payload.pubkey, payload.sig);
     tx.vout.push_back(CTxOut(0, PQCommitmentScript(payload.scheme, commitment)));

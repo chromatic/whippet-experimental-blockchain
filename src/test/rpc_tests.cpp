@@ -674,6 +674,14 @@ BOOST_AUTO_TEST_CASE(pq_createpqcarrier_refusals)
     BOOST_CHECK(PQThrowsWith(PQCarrierCmd(base, "dilithium2", pub, sig), "output"));
 }
 
+BOOST_AUTO_TEST_CASE(pq_createpqcarrier_value_overflow)
+{
+    // 897 + 15,000 bytes is 11 parts. 11 carriers of 9.2e9 WHT is more than an int64 holds,
+    // so the cost has to be range-checked before it is compared with the first output.
+    PQBytes pub = PQPattern(897, 3), sig = PQPattern(15000, 4);
+    BOOST_CHECK(PQThrowsWith(PQCarrierCmd(PQBaseTx(), "falcon512", pub, sig, "9200000000"), "first output"));
+}
+
 BOOST_AUTO_TEST_CASE(pq_decode_roundtrip)
 {
     PQBytes pub = PQPattern(1312, 1), sig = PQPattern(2420, 2);
