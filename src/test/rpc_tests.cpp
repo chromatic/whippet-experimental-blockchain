@@ -21,6 +21,8 @@
 #include "utilstrencodings.h"
 #include "validation.h"
 
+#include "data/pq_mainnet_reveals.json.h"
+
 #include "test/test_bitcoin.h"
 
 #include <boost/algorithm/string.hpp>
@@ -28,6 +30,8 @@
 #include <boost/test/unit_test.hpp>
 
 #include <univalue.h>
+
+extern UniValue read_json(const std::string& jsondata);
 
 #include "rpc/blockchain.h"
 
@@ -537,9 +541,9 @@ BOOST_AUTO_TEST_CASE(pq_sign_verify_roundtrip)
     BOOST_CHECK_EQUAL(sig.size(), 2u * 2420);
     BOOST_CHECK(CallRPC("verifypq dilithium2 " + pub + " " + PQ_MSG_A + " " + sig).get_bool());
 
-    // Falcon-512 can be neither signed nor verified: the node has no Falcon library.
+    // Falcon-512 can be verified but not signed: the node has no Falcon signer.
     BOOST_CHECK(PQThrowsWith("signpq falcon512 " + priv + " " + PQ_MSG_A, "Falcon"));
-    BOOST_CHECK(PQThrowsWith("verifypq falcon512 " + std::string(2 * 897, '1') + " " + PQ_MSG_A + " " + std::string(2 * 657, '2'), "Falcon"));
+    BOOST_CHECK(!CallRPC("verifypq falcon512 " + std::string(2 * 897, '1') + " " + PQ_MSG_A + " " + std::string(2 * 657, '2')).get_bool());
 }
 
 BOOST_AUTO_TEST_CASE(pq_verify_negative_cases)
@@ -579,6 +583,31 @@ BOOST_AUTO_TEST_CASE(pq_verify_rejects_wrong_commitment)
     wrong[0] = (wrong[0] == '0') ? '1' : '0';
     BOOST_CHECK(!CallRPC(base + wrong).get_bool());
     BOOST_CHECK(PQThrowsWith(base + good.substr(2), "32 bytes"));
+}
+
+// A real mainnet Falcon reveal, through the RPC: the signature, then the signature with its commitment.
+BOOST_AUTO_TEST_CASE(pq_verify_falcon_mainnet)
+{
+    UniValue data = read_json(std::string(json_tests::pq_mainnet_reveals, json_tests::pq_mainnet_reveals + sizeof(json_tests::pq_mainnet_reveals)))[0];
+    const UniValue& vectors = data["vectors"].get_array();
+    BOOST_REQUIRE_EQUAL(vectors.size(), 2u);
+    for (size_t i = 0; i < vectors.size(); i++) {
+        std::vector<unsigned char> raw = ParseHex(vectors[i]["scriptsig"].get_str());
+        PQPayload p;
+        std::string error;
+        BOOST_REQUIRE_MESSAGE(PQParseCarrier(std::vector<CScript>(1, CScript(raw.begin(), raw.end())), p, error), error);
+        const std::string base = "verifypq falcon512 " + HexStr(p.pubkey) + " " + vectors[i]["message"].get_str() + " " + HexStr(p.sig);
+        const std::string commitment = vectors[i]["commitment"].get_str();
+
+        BOOST_CHECK(CallRPC(base).get_bool());
+        BOOST_CHECK(CallRPC(base + " " + commitment).get_bool());
+        std::string wrong = commitment;
+        wrong[0] = (wrong[0] == '0') ? '1' : '0';
+        BOOST_CHECK(!CallRPC(base + " " + wrong).get_bool());
+        // The other vector's message does not verify.
+        const std::string other = vectors[1 - i]["message"].get_str();
+        BOOST_CHECK(!CallRPC("verifypq falcon512 " + HexStr(p.pubkey) + " " + other + " " + HexStr(p.sig)).get_bool());
+    }
 }
 
 BOOST_AUTO_TEST_CASE(pq_getpqsighash)

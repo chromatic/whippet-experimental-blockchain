@@ -64,12 +64,12 @@ PQScheme ParseScheme(const UniValue& v)
     return scheme;
 }
 
-void RequireCrypto(PQScheme scheme)
+void RequireSigner(PQScheme scheme)
 {
-    if (!PQSchemeHasCrypto(scheme))
+    if (!PQSchemeCanSign(scheme))
         throw JSONRPCError(RPC_INVALID_REQUEST,
-            "Falcon-512 has no library in this node, so it cannot be generated, signed, or verified. "
-            "Use decodepqcarrier to read a Falcon commitment and compare it yourself.");
+            "This node can verify Falcon-512 signatures but cannot generate keys or sign with it. "
+            "Make the key and signature with another tool, then use createpqcarrier and verifypq.");
 }
 
 Bytes Hex(const UniValue& v, const std::string& name)
@@ -131,7 +131,7 @@ UniValue generatepqkeypair(const JSONRPCRequest& request)
             "generatepqkeypair \"scheme\"\n"
             "\nGenerate a post-quantum key pair. This is a development tool: the node stores nothing.\n"
             "\nArguments:\n"
-            "1. \"scheme\"   (string, required) \"dilithium2\" (FIPS 204 ML-DSA-44). \"falcon512\" is refused: the node has no Falcon library.\n"
+            "1. \"scheme\"   (string, required) \"dilithium2\" (FIPS 204 ML-DSA-44). \"falcon512\" is refused: the node cannot generate or sign with Falcon.\n"
             "\nResult:\n"
             "{\n"
             "  \"pubkey\": \"hex\",    (string) the public key\n"
@@ -141,7 +141,7 @@ UniValue generatepqkeypair(const JSONRPCRequest& request)
             + HelpExampleCli("generatepqkeypair", "dilithium2"));
 
     PQScheme scheme = ParseScheme(request.params[0]);
-    RequireCrypto(scheme);
+    RequireSigner(scheme);
     Bytes pub, priv;
     if (!PQGenerateKeyPair(scheme, pub, priv))
         throw JSONRPCError(RPC_INTERNAL_ERROR, "Key generation failed");
@@ -188,7 +188,7 @@ UniValue signpq(const JSONRPCRequest& request)
             "signpq \"scheme\" \"privkeyhex\" \"message32hex\"\n"
             "\nSign a 32-byte message with a post-quantum private key (FIPS 204 pure signing, empty context).\n"
             "\nArguments:\n"
-            "1. \"scheme\"        (string, required) \"dilithium2\". \"falcon512\" is refused: the node has no Falcon library.\n"
+            "1. \"scheme\"        (string, required) \"dilithium2\". \"falcon512\" is refused: the node cannot generate or sign with Falcon.\n"
             "2. \"privkeyhex\"    (string, required) the private key\n"
             "3. \"message32hex\"  (string, required) the message, 32 bytes in raw digest order (see getpqsighash)\n"
             "\nResult:\n"
@@ -197,7 +197,7 @@ UniValue signpq(const JSONRPCRequest& request)
             + HelpExampleCli("signpq", "dilithium2 \"privkeyhex\" \"message32hex\""));
 
     PQScheme scheme = ParseScheme(request.params[0]);
-    RequireCrypto(scheme);
+    RequireSigner(scheme);
     Bytes priv = Hex(request.params[1], "privkeyhex");
     Bytes msg = Message32(request.params[2]);
     Bytes sig;
@@ -214,8 +214,7 @@ UniValue verifypq(const JSONRPCRequest& request)
             "\nVerify a post-quantum signature. With a commitment, also check that it equals\n"
             "SHA256(pubkey || signature).\n"
             "\nArguments:\n"
-            "1. \"scheme\"         (string, required) \"dilithium2\". \"falcon512\" is refused: the node cannot verify Falcon,\n"
-            "                    and a true here would read as a valid signature.\n"
+            "1. \"scheme\"         (string, required) \"dilithium2\" (FIPS 204 ML-DSA-44) or \"falcon512\"\n"
             "2. \"pubkeyhex\"      (string, required) the public key\n"
             "3. \"message32hex\"   (string, required) the message, 32 bytes in raw digest order\n"
             "4. \"sighex\"         (string, required) the signature\n"
@@ -226,7 +225,6 @@ UniValue verifypq(const JSONRPCRequest& request)
             + HelpExampleCli("verifypq", "dilithium2 \"pubkeyhex\" \"message32hex\" \"sighex\""));
 
     PQScheme scheme = ParseScheme(request.params[0]);
-    RequireCrypto(scheme);
     Bytes pub = Hex(request.params[1], "pubkeyhex");
     Bytes msg = Message32(request.params[2]);
     Bytes sig = Hex(request.params[3], "sighex");

@@ -19,7 +19,7 @@ Two schemes are covered:
 
 | Scheme | Tag | Public key | Signature | Node can sign and verify? |
 |---|---|---|---|---|
-| Falcon-512 | `FLC1` | 897 bytes | about 650 to 666 bytes | No. The node has no Falcon library. It parses and relays. |
+| Falcon-512 | `FLC1` | 897 bytes | about 650 to 666 bytes | Verifies only (see Known limits). It can't generate keys or sign. It parses and relays. |
 | Dilithium2 | `DIL2` | 1,312 bytes | 2,420 bytes | Yes, as FIPS 204 ML-DSA-44 (vendored `mldsa-native` v2.1.0). |
 
 Whether Ed's `DIL2` is ML-DSA-44 or the older round-3 Dilithium2 is not settled. See the findings below. The codec doesn't care. Only `verifypq` does.
@@ -75,14 +75,14 @@ Seven RPCs in category `pq`, in `src/rpc/pq.cpp`. `whippet-cli help <name>` has 
 | `generatepqkeypair` | A Dilithium2 key pair. Refuses `falcon512`. The node stores nothing. |
 | `getpqsighash` | The message to sign: the legacy signature hash of the base transaction. |
 | `signpq` | Signs a 32-byte message (FIPS 204, empty context). Refuses `falcon512`. |
-| `verifypq` | Verifies a signature, and optionally a commitment. Refuses `falcon512`. |
+| `verifypq` | Verifies a signature, and optionally a commitment. Takes both schemes. |
 | `createpqcarrier` | TX_C from a base, a key, and a signature. Returns the carrier output indexes. |
 | `createpqreveal` | TX_R from a confirmed or mempool TX_C. Reads the carrier outputs and refuses bad ones. |
 | `decodepqcarrier` | The scheme, key, signature, and commitment from a TX_R. Parts are checked strictly. |
 
 Decisions that differ from the plan or from what you might assume:
 
-- **`verifypq` refuses Falcon** rather than checking only the commitment. A true from something called "verify" reads as a valid signature. The node can't check one. `decodepqcarrier` returns the commitment so you can compare it yourself.
+- **`verifypq` takes both schemes.** For Falcon it checks the signature itself, not only the commitment. It checks the signature against the 32-byte message, so a reveal verifies only under the TX_BASE sighash that `getpqsighash` returns. Falcon has no context string, so `verifypq` has no way to pass one.
 - **`createpqcarrier` takes the carrier cost out of the first output.** Ed's verifiers add it back to recover TX_BASE. Appending outputs without deducting would give a signature that nobody else can verify. The first output must stay above the hard dust limit afterward.
 - **The carrier value is at least 1 WHT.** That's the BIP's stated rule and what both mainnet carriers use. It also funds the reveal many times over.
 - **`getpqsighash` takes the script code** of the output that input 0 spends. Ed's code builds a P2PKH script from the ECDSA key in input 0's scriptSig, so for a P2PKH input pass its 25-byte scriptPubKey.
@@ -137,7 +137,8 @@ What holds the growth down today is price. Every carrier needs 1 WHT locked unti
 
 ## Known limits
 
-- **No Falcon crypto.** The node can't generate, sign, or verify Falcon-512. FIPS 206 isn't final. Falcon commitments and carriers still parse, relay, and round trip.
+- **Falcon verifies but can't sign.** The node can't generate a Falcon key or sign with one, because FIPS 206 isn't final. Make the key and signature with another tool.
+- **The Falcon verifier is xanimo's, and it hasn't been audited.** `src/crypto/falcon512_verify.cpp` is the verification half of his in-tree Falcon-512 (`pq/checksigpq-inhouse` at `fce1416`), and `src/crypto/shake.cpp` is his SHAKE256. We took them without the signing, key generation, and floating-point code. It accepts both mainnet Falcon reveals under the TX_BASE sighash, and rejects them under a one-bit change to the message, signature, or key (`pqcrypto_tests/falcon_mainnet_vectors`). That is evidence about two real signatures. It isn't a review of the arithmetic, and we haven't run the NIST known answers against it ourselves. Don't treat a `true` from `verifypq` as an audit of the library.
 - **`DIL2` may not be ML-DSA-44.** Ed's code asks liboqs for `ML-DSA-44` first and falls back to the round-3 `Dilithium2`. A reveal made with the older scheme will decode fine and fail `verifypq`. We haven't found a real Dilithium2 reveal on a public chain to test against.
 - **The zero-based index and the empty chunk rest on Ed's source.** No mainnet carrier has more than one part or an empty chunk. The tests pin both rules. A real multi-part carrier would settle them.
 - **Phase 1 and Phase 2 don't interoperate.** Ed's commitment is `SHA256(pubkey || signature)` and checks after the fact. The Phase 2 opcode commits to `SHA256(pubkey)` and checks at spend time. They can coexist on one chain.
@@ -169,7 +170,7 @@ Results, from a script that drove the flow above against the two nodes:
 | Blocks between the two confirmations | 1 | 1 | 1 |
 | Relay rejections | none | none | none |
 | `decodepqcarrier` on node B matches | yes | yes | yes |
-| `verifypq` on node B, with the commitment | true | not available | not available |
+| `verifypq` on node B, with the commitment | true | not available (Falcon verify did not exist yet) | not available (same) |
 
 The reveal sizes match the unit tests to the byte (4,004, 1,675, and 1,787), so the fee table above holds on a running node.
 
@@ -227,4 +228,5 @@ Pushes are minimal: an empty chunk is `OP_0`, up to 75 bytes is a direct push, u
 ### Also noted
 
 - The BIP's rule says at least 1 DOGE per carrier output (line 297), but its Raccoon-G example uses 0.1 DOGE (line 462). Both mainnet Falcon carriers are 1.0 WHT. The BIP is inconsistent, so we follow the stated rule.
+- Both mainnet Falcon signatures verify under the TX_BASE sighash that this guide describes (and fail under the byte-reversed one). That checks the "what is signed" finding above against real signatures. The message for each is in `src/test/data/pq_mainnet_reveals.json`.
 - The two mainnet Falcon reveals (blocks 720413 and 720466) were re-read from `blk00002.dat` of a synced node on 2026-12-08. Their scriptSigs are 1,583 and 1,588 bytes. The OP_RETURN holds the commitment in digest byte order (the wallet shows it reversed), `SHA256(chunks)` equals it in both. They're the test vectors in `src/test/data/pq_mainnet_reveals.json`.

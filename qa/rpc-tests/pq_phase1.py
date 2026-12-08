@@ -11,9 +11,10 @@ accepts. Node 0 builds, sends, and mines. Node 1 only receives by relay.
   - Dilithium2 (FIPS 204 ML-DSA-44): sign the base transaction, build TX_C
     with three carriers, mine it, reveal through TX_R, mine it, decode the key
     and signature back, and verify them against the commitment on chain.
-  - Falcon-512: the node has no Falcon library, so the key and signature are
+  - Falcon-512: the node cannot sign with Falcon, so the key and signature are
     synthetic bytes. One part (657-byte signature) and two parts (700 bytes)
-    must round trip, and the Falcon crypto RPCs must refuse.
+    must round trip. Key generation and signing must refuse, and verifypq
+    must say false for the synthetic signature.
   - The reveal fee: the default (miner rate) reveal is mined. One that pays
     only the relay rate relays but is left in the mempool by the miner.
 """
@@ -225,10 +226,11 @@ class PQPhase1Test(BitcoinTestFramework):
         assert_raises_jsonrpc(None, "not a PQ carrier", node0.createpqreveal,
                               fresh["txid"], [0], "falcon512", pub, pattern(657, 0x52), node0.getnewaddress())
 
-        # No Falcon library: generate, sign, and verify all refuse.
+        # Falcon is verify-only: generate and sign refuse, and verify says false for bytes
+        # that are not a signature.
         assert_raises_jsonrpc(None, "Falcon", node0.generatepqkeypair, "falcon512")
         assert_raises_jsonrpc(None, "Falcon", node0.signpq, "falcon512", "00", "00" * 32)
-        assert_raises_jsonrpc(None, "Falcon", node0.verifypq, "falcon512", pub, "00" * 32, sig)
+        assert not node0.verifypq("falcon512", pub, "00" * 32, sig)
 
 
 if __name__ == '__main__':

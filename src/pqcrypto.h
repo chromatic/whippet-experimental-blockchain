@@ -16,8 +16,8 @@
  *
  * DILITHIUM2 is implemented as FIPS 204 ML-DSA-44 (vendored mldsa-native).
  * Whether Ed Tubbs's "DIL2" carriers use the same scheme is an open question
- * (doc/pq-phase1.md). FALCON512 has no library in the node, so it parses but
- * never signs or verifies.
+ * (doc/pq-phase1.md). FALCON512 is verify-only: the node checks Falcon-512
+ * signatures but has no way to generate a key or sign.
  */
 enum class PQScheme {
     FALCON512,
@@ -43,21 +43,24 @@ const char* PQTag(PQScheme scheme);
 /** Public key size in bytes. */
 size_t PQPubKeySize(PQScheme scheme);
 
-/** True if the node can generate keys, sign, and verify for this scheme. */
-bool PQSchemeHasCrypto(PQScheme scheme);
+/** True if the node can generate keys and sign for this scheme. */
+bool PQSchemeCanSign(PQScheme scheme);
+
+/** True if the node can verify signatures for this scheme. */
+bool PQSchemeCanVerify(PQScheme scheme);
 
 /** Longest context string FIPS 204 allows. */
 static const size_t PQ_MAX_CONTEXT_SIZE = 255;
 
-/** Generate a key pair from the node's strong random source. False if the scheme has no crypto. */
+/** Generate a key pair from the node's strong random source. False if the scheme cannot sign. */
 bool PQGenerateKeyPair(PQScheme scheme, std::vector<unsigned char>& pub, std::vector<unsigned char>& priv);
 
-/** Deterministic key generation from a 32-byte seed. False for a wrong seed length or a scheme without crypto. */
+/** Deterministic key generation from a 32-byte seed. False for a wrong seed length or a scheme that cannot sign. */
 bool PQKeyPairFromSeed(PQScheme scheme, const std::vector<unsigned char>& seed, std::vector<unsigned char>& pub, std::vector<unsigned char>& priv);
 
 /**
  * Sign msg under a context string (FIPS 204 pure signing). False for a scheme
- * without crypto, a wrong key length, or a context over PQ_MAX_CONTEXT_SIZE.
+ * that cannot sign, a wrong key length, or a context over PQ_MAX_CONTEXT_SIZE.
  */
 bool PQSign(PQScheme scheme, const std::vector<unsigned char>& priv, const std::vector<unsigned char>& msg, const std::vector<unsigned char>& ctx, std::vector<unsigned char>& sig);
 
@@ -65,7 +68,7 @@ bool PQSign(PQScheme scheme, const std::vector<unsigned char>& priv, const std::
 bool PQSign(PQScheme scheme, const std::vector<unsigned char>& priv, const uint256& msg32, std::vector<unsigned char>& sig);
 
 /**
- * Verify a signature. Returns false for a scheme without crypto and for any
+ * Verify a signature. Returns false for a scheme that cannot verify and for any
  * wrong key, signature, or context length, without calling the library.
  */
 bool PQVerify(PQScheme scheme, const std::vector<unsigned char>& pub, const std::vector<unsigned char>& msg, const std::vector<unsigned char>& ctx, const std::vector<unsigned char>& sig);
