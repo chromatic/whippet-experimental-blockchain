@@ -111,10 +111,15 @@ std::string PQCarrierCmd(const CMutableTransaction& base, const std::string& sch
     return "createpqcarrier " + PQHex(base) + " " + scheme + " " + HexStr(pub) + " " + HexStr(sig) + " " + value;
 }
 
-// TX_C with a 3-part Dilithium carrier, added to the UTXO set.
-CMutableTransaction PQMakeCarrierTx(const PQBytes& pub, const PQBytes& sig, bool toCoins = true, unsigned char seed = 0x11)
+std::string PQRevealCmd(const std::string& txid, const std::string& vouts, const std::string& scheme, const PQBytes& pub, const PQBytes& sig, const std::string& address)
 {
-    UniValue r = CallRPC(PQCarrierCmd(PQBaseTx(seed), "dilithium2", pub, sig));
+    return "createpqreveal " + txid + " " + vouts + " " + scheme + " " + HexStr(pub) + " " + HexStr(sig) + " " + address;
+}
+
+// TX_C with a 3-part Dilithium carrier, added to the UTXO set.
+CMutableTransaction PQMakeCarrierTx(const PQBytes& pub, const PQBytes& sig, bool toCoins = true, unsigned char seed = 0x11, const std::string& value = "1")
+{
+    UniValue r = CallRPC(PQCarrierCmd(PQBaseTx(seed), "dilithium2", pub, sig, value));
     CMutableTransaction txc = PQDecode(r["hex"].get_str());
     if (toCoins)
         pcoinsTip->ModifyCoins(txc.GetHash())->FromTx(CTransaction(txc), 1);
@@ -587,10 +592,34 @@ BOOST_AUTO_TEST_CASE(pq_getpqsighash)
     BOOST_CHECK_EQUAL(CallRPC(cmd).get_str(), HexStr(want.begin(), want.end()));
     BOOST_CHECK_EQUAL(CallRPC(cmd + " ALL").get_str(), HexStr(want.begin(), want.end()));
 
-    uint256 none = SignatureHash(code, CTransaction(base), 0, SIGHASH_NONE, 0, SIGVERSION_BASE);
-    BOOST_CHECK_EQUAL(CallRPC(cmd + " NONE").get_str(), HexStr(none.begin(), none.end()));
+    // Every hash type name maps to its own flag combination.
+    const struct {
+        const char* name;
+        int type;
+    } types[] = {
+        {"ALL", SIGHASH_ALL},
+        {"NONE", SIGHASH_NONE},
+        {"SINGLE", SIGHASH_SINGLE},
+        {"ALL|ANYONECANPAY", SIGHASH_ALL | SIGHASH_ANYONECANPAY},
+        {"NONE|ANYONECANPAY", SIGHASH_NONE | SIGHASH_ANYONECANPAY},
+        {"SINGLE|ANYONECANPAY", SIGHASH_SINGLE | SIGHASH_ANYONECANPAY},
+    };
+    for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
+        uint256 h = SignatureHash(code, CTransaction(base), 0, types[i].type, 0, SIGVERSION_BASE);
+        BOOST_CHECK_MESSAGE(CallRPC(cmd + " " + types[i].name).get_str() == HexStr(h.begin(), h.end()), types[i].name);
+    }
+
+    // SIGHASH_SINGLE has no output to sign for an input past the last output.
+    CMutableTransaction two = PQBaseTx();
+    two.vin.push_back(PQBaseTx(0x22).vin[0]);
+    two.vout.resize(1);
+    const std::string twoCmd = "getpqsighash " + PQHex(two) + " 1 " + HexStr(code.begin(), code.end());
+    BOOST_CHECK_NO_THROW(CallRPC(twoCmd + " ALL"));
+    BOOST_CHECK(PQThrowsWith(twoCmd + " SINGLE", "same index"));
+    BOOST_CHECK(PQThrowsWith(twoCmd + " SINGLE|ANYONECANPAY", "same index"));
 
     BOOST_CHECK(PQThrowsWith("getpqsighash " + PQHex(base) + " 1 " + HexStr(code.begin(), code.end()), "input"));
+    BOOST_CHECK(PQThrowsWith("getpqsighash " + PQHex(base) + " -1 " + HexStr(code.begin(), code.end()), "input"));
     BOOST_CHECK(PQThrowsWith(cmd + " BOGUS", "hash type"));
     BOOST_CHECK(PQThrowsWith("getpqsighash nothex 0 " + HexStr(code.begin(), code.end()), "decode"));
 }
@@ -628,6 +657,8 @@ BOOST_AUTO_TEST_CASE(pq_createpqcarrier)
     BOOST_CHECK_EQUAL(tx.vout[0].nValue, 10 * COIN - 5 * COIN / 2);
     BOOST_CHECK_EQUAL(tx.vout[3].nValue, 5 * COIN / 2);
     BOOST_CHECK_EQUAL(r["carrier_vouts"].get_array().size(), 1u);
+    BOOST_REQUIRE(PQParseCommitmentScript(tx.vout[2].scriptPubKey, scheme, commitment));
+    BOOST_CHECK(scheme == PQScheme::FALCON512);
 }
 
 BOOST_AUTO_TEST_CASE(pq_createpqcarrier_refusals)
@@ -660,6 +691,17 @@ BOOST_AUTO_TEST_CASE(pq_createpqcarrier_refusals)
     BOOST_CHECK(PQThrowsWith(PQCarrierCmd(base, "dilithium2", pub, sig), "output"));
 }
 
+BOOST_AUTO_TEST_CASE(pq_createpqcarrier_payload_limits)
+{
+    // 897 + 64,638 is the 65,535 bytes a carrier header can describe: 43 parts, so a base with room for 43 WHT.
+    CMutableTransaction base = PQBaseTx();
+    base.vout[0].nValue = 100 * COIN;
+    PQBytes pub = pqtest::Pattern(897, 3);
+    UniValue r = CallRPC(PQCarrierCmd(base, "falcon512", pub, pqtest::Pattern(64638, 4)));
+    BOOST_CHECK_EQUAL(r["carrier_vouts"].get_array().size(), 43u);
+    BOOST_CHECK(PQThrowsWith(PQCarrierCmd(base, "falcon512", pub, pqtest::Pattern(64639, 4)), "between 1 and 64638 bytes"));
+}
+
 BOOST_AUTO_TEST_CASE(pq_createpqcarrier_value_overflow)
 {
     // 897 + 15,000 bytes is 11 parts. 11 carriers of 9.2e9 WHT is more than an int64 holds,
@@ -674,7 +716,7 @@ BOOST_AUTO_TEST_CASE(pq_decode_roundtrip)
     CMutableTransaction txc = PQMakeCarrierTx(pub, sig);
     const std::string txid = txc.GetHash().GetHex();
 
-    std::string rhex = CallRPC("createpqreveal " + txid + " [3,4,5] dilithium2 " + HexStr(pub) + " " + HexStr(sig) + " " + PQAddress()).get_str();
+    std::string rhex = CallRPC(PQRevealCmd(txid, "[3,4,5]", "dilithium2", pub, sig, PQAddress())).get_str();
     CMutableTransaction txr = PQDecode(rhex);
     BOOST_REQUIRE_EQUAL(txr.vin.size(), 3u);
     for (size_t i = 0; i < 3; i++) {
@@ -711,7 +753,7 @@ BOOST_AUTO_TEST_CASE(pq_reveal_fee)
 {
     PQBytes pub = pqtest::Pattern(1312, 1), sig = pqtest::Pattern(2420, 2);
     CMutableTransaction txc = PQMakeCarrierTx(pub, sig);
-    const std::string base = "createpqreveal " + txc.GetHash().GetHex() + " [3,4,5] dilithium2 " + HexStr(pub) + " " + HexStr(sig) + " " + PQAddress();
+    const std::string base = PQRevealCmd(txc.GetHash().GetHex(), "[3,4,5]", "dilithium2", pub, sig, PQAddress());
 
     // Default: the default miner rate (-blockmintxfee), not the lower relay rate.
     CMutableTransaction txr = PQDecode(CallRPC(base).get_str());
@@ -726,6 +768,16 @@ BOOST_AUTO_TEST_CASE(pq_reveal_fee)
 
     // A fee that eats the carriers is refused.
     BOOST_CHECK(PQThrowsWith(base + " 1000", "fee"));
+}
+
+BOOST_AUTO_TEST_CASE(pq_reveal_pays_the_carrier_value)
+{
+    // The reveal spends whatever the carriers hold, not a fixed 1 WHT each.
+    PQBytes pub = pqtest::Pattern(1312, 1), sig = pqtest::Pattern(2420, 2);
+    CMutableTransaction txc = PQMakeCarrierTx(pub, sig, true, 0x44, "2.5");
+    CMutableTransaction txr = PQDecode(CallRPC(PQRevealCmd(txc.GetHash().GetHex(), "[3,4,5]", "dilithium2", pub, sig, PQAddress())).get_str());
+    const size_t size = ::GetSerializeSize(CTransaction(txr), SER_NETWORK, PROTOCOL_VERSION);
+    BOOST_CHECK_EQUAL(15 * COIN / 2 - txr.vout[0].nValue, CFeeRate(DEFAULT_BLOCK_MIN_TX_FEE).GetFee(size));
 }
 
 BOOST_AUTO_TEST_CASE(pq_createpqreveal_refusals)
@@ -745,12 +797,13 @@ BOOST_AUTO_TEST_CASE(pq_createpqreveal_refusals)
     BOOST_CHECK(PQThrowsWith("createpqreveal " + txid + " [3,4,9]" + tail, "not found"));
     BOOST_CHECK(PQThrowsWith("createpqreveal " + uint256S("77").GetHex() + " [3,4,5]" + tail, "not found"));
     // The wrong number of outputs for this payload, and duplicates.
-    BOOST_CHECK(PQThrowsWith("createpqreveal " + txid + " [3,4]" + tail, "3"));
-    BOOST_CHECK(PQThrowsWith("createpqreveal " + txid + " [3,4,5,3]" + tail, "3"));
+    BOOST_CHECK(PQThrowsWith("createpqreveal " + txid + " [3,4]" + tail, "needs 3 carrier outputs, but 2 were given"));
+    BOOST_CHECK(PQThrowsWith("createpqreveal " + txid + " [3,4,5,3]" + tail, "needs 3 carrier outputs, but 4 were given"));
+    BOOST_CHECK(PQThrowsWith("createpqreveal " + txid + " [-1,4,5]" + tail, "negative"));
     BOOST_CHECK(PQThrowsWith("createpqreveal " + txid + " [3,3,4]" + tail, "duplicate"));
     // A bad address, and a payload that cannot be encoded.
-    BOOST_CHECK(PQThrowsWith("createpqreveal " + txid + " [3,4,5] dilithium2 " + HexStr(pub) + " " + HexStr(sig) + " notanaddress", "address"));
-    BOOST_CHECK(PQThrowsWith("createpqreveal " + txid + " [3,4,5] dilithium2 " + HexStr(pqtest::Pattern(1311, 1)) + " " + HexStr(sig) + " " + PQAddress(), "public key"));
+    BOOST_CHECK(PQThrowsWith(PQRevealCmd(txid, "[3,4,5]", "dilithium2", pub, sig, "notanaddress"), "address"));
+    BOOST_CHECK(PQThrowsWith(PQRevealCmd(txid, "[3,4,5]", "dilithium2", pqtest::Pattern(1311, 1), sig, PQAddress()), "public key"));
 
     // Spent in the UTXO set.
     pcoinsTip->ModifyCoins(txc.GetHash())->Spend(4);
@@ -761,7 +814,7 @@ BOOST_AUTO_TEST_CASE(pq_createpqreveal_double_spend)
 {
     PQBytes pub = pqtest::Pattern(1312, 1), sig = pqtest::Pattern(2420, 2);
     CMutableTransaction txc = PQMakeCarrierTx(pub, sig, true, 0x22);
-    const std::string cmd = "createpqreveal " + txc.GetHash().GetHex() + " [3,4,5] dilithium2 " + HexStr(pub) + " " + HexStr(sig) + " " + PQAddress();
+    const std::string cmd = PQRevealCmd(txc.GetHash().GetHex(), "[3,4,5]", "dilithium2", pub, sig, PQAddress());
 
     CMutableTransaction first = PQDecode(CallRPC(cmd).get_str());
     {
@@ -784,7 +837,7 @@ BOOST_AUTO_TEST_CASE(pq_createpqreveal_from_the_mempool)
         LOCK(mempool.cs);
         mempool.addUnchecked(txc.GetHash(), TestMemPoolEntryHelper().FromTx(txc));
     }
-    const std::string rhex = CallRPC("createpqreveal " + txc.GetHash().GetHex() + " [3] falcon512 " + HexStr(pub) + " " + HexStr(sig) + " " + PQAddress()).get_str();
+    const std::string rhex = CallRPC(PQRevealCmd(txc.GetHash().GetHex(), "[3]", "falcon512", pub, sig, PQAddress())).get_str();
     UniValue d = CallRPC("decodepqcarrier " + rhex);
     BOOST_CHECK_EQUAL(d["scheme"].get_str(), "falcon512");
     BOOST_CHECK_EQUAL(d["pubkey"].get_str(), HexStr(pub));
