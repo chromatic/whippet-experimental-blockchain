@@ -29,12 +29,14 @@ Zero-based. The builder documents it (`pqc_carrier.c:244`) and the header exampl
 
 `DOGECOIN_PQC_CARRIER_MAX_CHUNKS` is 3 (`pqc_carrier.h:39`). The builder always pushes exactly three chunks (`pqc_carrier.c:287-298`). When the data runs out, it pushes an empty item (`script_push_data(ss, NULL, 0)`), which is one `OP_0` byte. So the scriptSig is always tag, header, three chunks, and the redeem script: six pushes. The five `OP_DROP`s match tag, header, and three chunks.
 
-For Dilithium2 (3,732 bytes in three parts of at most 1,560), the last part holds 612 bytes in chunk 0 and `OP_0` in chunks 1 and 2.
+For Dilithium2 (3,732 bytes in parts of 1,560, 1,560, and 612), the last part is 520 bytes in chunk 0, 92 in chunk 1, and an empty push in chunk 2.
+
+Pushes are minimal: an empty chunk is `OP_0`, up to 75 bytes is a direct push, up to 255 is `PUSHDATA1`, and anything longer is `PUSHDATA2` (`script_push_data`, `pqc_carrier.c:82-110`). Both mainnet reveals confirm the pushes of 8 and 520 bytes. No mainnet carrier has an empty chunk, so the `OP_0` rule comes from Ed's source only.
 
 ### Also noted
 
 - Carrier output value: the BIP's rule says at least 1 DOGE per output (line 297), but its Raccoon-G example uses 0.1 DOGE (line 462). Both mainnet Falcon carriers are 1.0 WHT. The BIP is inconsistent, so we follow the stated rule and document the example.
-- TX_R scriptSigs in the two mainnet Falcon pairs are 1,583 and 1,588 bytes, under the 1,650 standard limit.
+- TX_R scriptSigs in the two mainnet Falcon pairs are 1,583 and 1,588 bytes, under the 1,650 standard limit. I re-read both from `blk00002.dat` of a synced node on 2026-12-08. The OP_RETURN holds the commitment in digest byte order (the wallet shows it reversed), and `SHA256(chunks)` equals it in both pairs.
 
 ## Still to settle
 

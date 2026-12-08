@@ -361,6 +361,8 @@ libwhippet_common_a_SOURCES = \
   pqcrypto.h \
   pqcommit.cpp \
   pqcommit.h \
+  pqcarrier.cpp \
+  pqcarrier.h \
   script/standard.cpp \
   warnings.cpp \
   $(BITCOIN_CORE_H)

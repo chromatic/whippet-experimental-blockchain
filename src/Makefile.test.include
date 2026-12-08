@@ -75,7 +75,8 @@ JSON_TEST_FILES = \
   test/data/uap_script_vectors.json \
   test/data/uap_origin_vectors.json \
   test/data/mldsa44_acvp.json \
-  test/data/mldsa44_wycheproof.json
+  test/data/mldsa44_wycheproof.json \
+  test/data/pq_mainnet_reveals.json
 
 RAW_TEST_FILES =
 
@@ -94,6 +95,7 @@ BITCOIN_TESTS =\
   test/base58_tests.cpp \
   test/pqcrypto_tests.cpp \
   test/pqcommit_tests.cpp \
+  test/pqcarrier_tests.cpp \
   test/base64_tests.cpp \
   test/bip32_tests.cpp \
   test/blockencodings_tests.cpp \
