@@ -39,6 +39,9 @@ struct PQPayload {
     PQPayload() : scheme(PQScheme::FALCON512) {}
 };
 
+/** The largest public key plus signature a carrier can describe: full_len is a 16-bit field. */
+static const size_t PQ_CARRIER_FULL_LEN_MAX = 0xffff;
+
 /** The carrier redeem script: five OP_DROP, then OP_TRUE. */
 CScript PQCarrierRedeemScript();
 
@@ -48,7 +51,7 @@ CScript PQCarrierOutputScript();
 /**
  * Number of carrier parts (one reveal input each) the payload needs, from its
  * length. Zero for a payload that cannot be encoded: a public key that is not
- * the scheme's size, an empty signature, or a total over 65,535 bytes.
+ * the scheme's size, an empty signature, or a total over PQ_CARRIER_FULL_LEN_MAX (65,535) bytes.
  */
 size_t PQCarrierPartCount(const PQPayload& payload);
 

@@ -114,8 +114,8 @@ PQPayload ParsePayload(const UniValue& scheme, const UniValue& pub, const UniVal
     p.sig = Hex(sig, "sighex");
     if (p.pubkey.size() != PQPubKeySize(p.scheme))
         throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("The public key must be %u bytes for %s", PQPubKeySize(p.scheme), PQSchemeName(p.scheme)));
-    if (p.sig.empty() || p.pubkey.size() + p.sig.size() > 0xffff)
-        throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("The signature must be between 1 and %u bytes", 0xffff - p.pubkey.size()));
+    if (p.sig.empty() || p.pubkey.size() + p.sig.size() > PQ_CARRIER_FULL_LEN_MAX)
+        throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("The signature must be between 1 and %u bytes", PQ_CARRIER_FULL_LEN_MAX - p.pubkey.size()));
     return p;
 }
 

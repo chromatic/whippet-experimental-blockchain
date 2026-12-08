@@ -21,7 +21,6 @@ const size_t CHUNKS_PER_PART = 3;
 const size_t PART_MAX = CHUNK_MAX * CHUNKS_PER_PART; // 1,560
 const size_t HDR_SIZE = 8;
 const size_t TAG8_SIZE = 8;
-const size_t FULL_LEN_MAX = 0xffff;
 const unsigned char VERSION = 0x01;
 const char* const REVEAL_SUFFIX = "FULL";
 
@@ -77,11 +76,17 @@ CScript BuildPart(const std::string& tag8, const Bytes& hdr, const Bytes& data)
     return s;
 }
 
+// Parts needed for a payload of this many bytes.
+size_t PartsFor(size_t fullLen)
+{
+    return (fullLen + PART_MAX - 1) / PART_MAX;
+}
+
 bool Valid(const PQPayload& p)
 {
     if (p.pubkey.size() != PQPubKeySize(p.scheme) || p.sig.empty())
         return false;
-    return p.pubkey.size() + p.sig.size() <= FULL_LEN_MAX;
+    return p.pubkey.size() + p.sig.size() <= PQ_CARRIER_FULL_LEN_MAX;
 }
 
 struct ParsedPart {
@@ -141,7 +146,7 @@ bool ParsePart(const CScript& s, size_t n, ParsedPart& out, std::string& error)
     out.total = hdr[2];
     out.pkLen = ((size_t)hdr[4] << 8) | hdr[5];
     out.fullLen = ((size_t)hdr[6] << 8) | hdr[7];
-    if (out.total == 0 || out.index >= out.total) {
+    if (out.index >= out.total) { // also true for a total of zero
         error = Err(n, "part_index is not below part_total (indexes are zero-based)");
         return false;
     }
@@ -188,8 +193,7 @@ size_t PQCarrierPartCount(const PQPayload& payload)
 {
     if (!Valid(payload))
         return 0;
-    const size_t total = payload.pubkey.size() + payload.sig.size();
-    return (total + PART_MAX - 1) / PART_MAX;
+    return PartsFor(payload.pubkey.size() + payload.sig.size());
 }
 
 std::vector<CScript> PQCarrierScriptSigs(const PQPayload& payload)
@@ -254,7 +258,7 @@ bool PQParseCarrier(const std::vector<CScript>& scriptSigs, PQPayload& out, std:
         error = "pk_len must be smaller than full_len (a signature is required)";
         return false;
     }
-    if ((first.fullLen + PART_MAX - 1) / PART_MAX != first.total) {
+    if (PartsFor(first.fullLen) != first.total) {
         error = "part_total does not match full_len";
         return false;
     }
