@@ -206,6 +206,18 @@ std::vector<CScript> PQCarrierScriptSigs(const PQPayload& payload)
     return parts;
 }
 
+bool PQLooksLikeCarrierScriptSig(const CScript& scriptSig)
+{
+    if (scriptSig.size() < 1 + TAG8_SIZE || scriptSig[0] != TAG8_SIZE)
+        return false;
+    for (size_t i = 0; i < sizeof(ALL_SCHEMES) / sizeof(ALL_SCHEMES[0]); i++) {
+        const std::string tag = Tag8(ALL_SCHEMES[i]);
+        if (std::equal(tag.begin(), tag.end(), scriptSig.begin() + 1))
+            return true;
+    }
+    return false;
+}
+
 bool PQParseCarrier(const std::vector<CScript>& scriptSigs, PQPayload& out, std::string& error)
 {
     error.clear();

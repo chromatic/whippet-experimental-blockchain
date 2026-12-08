@@ -438,6 +438,20 @@ BOOST_AUTO_TEST_CASE(rejects_empty_chunk_before_data)
     CheckRejected(std::vector<CScript>(1, s), "an empty chunk before data");
 }
 
+BOOST_AUTO_TEST_CASE(carrier_scriptsig_detection)
+{
+    // decodepqcarrier uses this to pick the carrier inputs out of a reveal.
+    std::vector<CScript> parts = PQCarrierScriptSigs(MakePayload(PQScheme::FALCON512, 654));
+    BOOST_CHECK(PQLooksLikeCarrierScriptSig(parts[0]));
+    BOOST_CHECK(PQLooksLikeCarrierScriptSig(GoodDilithium()[2]));
+    BOOST_CHECK(!PQLooksLikeCarrierScriptSig(CScript()));
+    BOOST_CHECK(!PQLooksLikeCarrierScriptSig(CScript() << Bytes(71, 1) << Bytes(33, 2))); // an ordinary P2PKH spend
+    BOOST_CHECK(!PQLooksLikeCarrierScriptSig(CScript() << StrBytes("XXXXFULL")));
+    BOOST_CHECK(!PQLooksLikeCarrierScriptSig(CScript() << StrBytes("flc1FULL")));
+    // The tag alone is enough to be looked at. Parsing is what rejects a broken part.
+    BOOST_CHECK(PQLooksLikeCarrierScriptSig(CScript() << StrBytes("FLC1FULL")));
+}
+
 // The two mainnet Falcon reveals, parsed and re-encoded byte for byte.
 BOOST_AUTO_TEST_CASE(mainnet_vectors)
 {

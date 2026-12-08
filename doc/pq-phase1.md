@@ -64,6 +64,18 @@ A reveal that pays only the relay minimum relays but isn't mined by default mine
 
 The sizes are from the test's own one-input, one-output reveal. Sizes and fees are for the minimum shape. A real reveal with more outputs is a little larger.
 
+## RPCs
+
+Seven RPCs in category `pq` (`src/rpc/pq.cpp`). Task 8 turns this into a worked guide. The decisions below differ from, or add to, the plan.
+
+- **Byte order.** Every 32-byte message and commitment is raw digest order, the order Ed's code signs and the OP_RETURN holds. A txid is displayed reversed. The RPCs use `ParseHexV` with a 32-byte check, because `ParseHashV` would reverse the bytes silently.
+- **`verifypq` refuses Falcon** instead of checking only the commitment. A boolean from something called "verify" reads as signature validity, and the node can't check a Falcon signature. Use `decodepqcarrier`, which returns the commitment, and compare it yourself.
+- **`createpqcarrier` takes the carrier cost out of the first output.** Ed's verifiers add it back to recover TX_BASE (Findings, question 2), so appending outputs without deducting would give a signature that nobody else can verify. The base output must stay above the hard dust limit afterward.
+- **The carrier value is at least 1 WHT**, the BIP's stated rule and what both mainnet carriers use. It also funds the reveal: three 1 WHT carriers cover a 4 KB Dilithium reveal many times over.
+- **`getpqsighash` takes the script code** of the output that input 0 spends (for P2PKH, the 25-byte script). Ed's code builds it from the ECDSA key in input 0's scriptSig.
+- **`createpqreveal` defaults to the miner fee rate** (`-blockmintxfee`, 0.01 WHT/kB), and takes an optional `feeperkb`. See Policy. It refuses an output that is not a carrier, one that is spent in the UTXO set, and one that a mempool transaction already spends. It doesn't check that TX_C's commitment matches the payload, because the UTXO set doesn't hold TX_C's OP_RETURN. Compare `decodepqcarrier`'s commitment with the one `createpqcarrier` returned.
+- **`decodepqcarrier` ignores inputs** that don't start with a reveal tag, so a reveal that also spends a normal input still decodes.
+
 ## Still to settle
 
 - Locate a Dilithium2 TX_R through a public explorer and check it against ML-DSA-44.

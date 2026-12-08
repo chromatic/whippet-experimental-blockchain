@@ -56,6 +56,13 @@ size_t PQCarrierPartCount(const PQPayload& payload);
 std::vector<CScript> PQCarrierScriptSigs(const PQPayload& payload);
 
 /**
+ * True if the scriptSig starts with a direct push of a known reveal tag
+ * ("FLC1FULL" or "DIL2FULL"). It's a cheap filter for finding carrier inputs
+ * in a transaction. PQParseCarrier is what judges whether the part is valid.
+ */
+bool PQLooksLikeCarrierScriptSig(const CScript& scriptSig);
+
+/**
  * Reassemble a payload from reveal scriptSigs, given in any order. Strict:
  * a malformed or non-canonical carrier fails with a message in error and
  * leaves out untouched.
