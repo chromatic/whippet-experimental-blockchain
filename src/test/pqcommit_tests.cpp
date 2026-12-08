@@ -37,12 +37,6 @@ uint256 Commit()
     return u;
 }
 
-// A canonical Falcon commitment script as hex, for the malformed cases to mutate.
-std::string GoodFalcon()
-{
-    return "6a24" "464c4331" + COMMIT_HEX; // 6a 24 "FLC1" <32 bytes>
-}
-
 } // namespace
 
 BOOST_FIXTURE_TEST_SUITE(pqcommit_tests, BasicTestingSetup)
@@ -53,10 +47,7 @@ BOOST_AUTO_TEST_CASE(commitment_is_sha256_of_pk_then_sig)
     uint256 c = PQCommitment(B("0102"), B("03"));
     Bytes got(c.begin(), c.end());
     BOOST_CHECK_EQUAL(HexStr(got), "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81");
-}
 
-BOOST_AUTO_TEST_CASE(commitment_depends_on_split_point_only_through_content)
-{
     // The hash covers pk then sig as one byte string, so moving the boundary
     // gives the same commitment. The parser never relies on that: it keeps
     // pk_len in the carrier header. This pins the documented behaviour.
@@ -64,94 +55,64 @@ BOOST_AUTO_TEST_CASE(commitment_depends_on_split_point_only_through_content)
     BOOST_CHECK(PQCommitment(B("0102"), B("03")) != PQCommitment(B("0103"), B("02")));
 }
 
-BOOST_AUTO_TEST_CASE(script_bytes_falcon)
+// The script is 6a 24 <tag> <32 bytes> for every scheme, and parses back to what built it.
+BOOST_AUTO_TEST_CASE(script_bytes_and_roundtrip)
 {
-    CScript s = PQCommitmentScript(PQScheme::FALCON512, Commit());
-    BOOST_CHECK_EQUAL(s.size(), PQ_COMMIT_SCRIPT_SIZE);
+    const struct {
+        PQScheme scheme;
+        const char* prefixHex; // OP_RETURN, push of 36, then the tag as ASCII
+    } cases[] = {
+        {PQScheme::FALCON512, "6a24464c4331"},
+        {PQScheme::DILITHIUM2, "6a2444494c32"},
+    };
+    BOOST_REQUIRE_EQUAL(sizeof(cases) / sizeof(cases[0]), PQAllSchemes().size());
     BOOST_CHECK_EQUAL(PQ_COMMIT_SCRIPT_SIZE, 38u);
-    BOOST_CHECK_EQUAL(HexStr(s.begin(), s.end()), GoodFalcon());
-    BOOST_CHECK_EQUAL(HexStr(s.begin(), s.begin() + 6), "6a24464c4331");
-}
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        CScript s = PQCommitmentScript(cases[i].scheme, Commit());
+        BOOST_CHECK_EQUAL(s.size(), PQ_COMMIT_SCRIPT_SIZE);
+        BOOST_CHECK_EQUAL(HexStr(s.begin(), s.end()), std::string(cases[i].prefixHex) + COMMIT_HEX);
 
-BOOST_AUTO_TEST_CASE(script_bytes_dilithium)
-{
-    CScript s = PQCommitmentScript(PQScheme::DILITHIUM2, Commit());
-    BOOST_CHECK_EQUAL(s.size(), 38u);
-    BOOST_CHECK_EQUAL(HexStr(s.begin(), s.begin() + 6), "6a2444494c32");
-    BOOST_CHECK_EQUAL(HexStr(s.begin() + 6, s.end()), COMMIT_HEX);
-}
-
-BOOST_AUTO_TEST_CASE(roundtrip)
-{
-    PQScheme schemes[] = {PQScheme::FALCON512, PQScheme::DILITHIUM2};
-    for (size_t i = 0; i < 2; i++) {
-        PQScheme out = schemes[1 - i];
+        PQScheme scheme = cases[i].scheme == PQScheme::FALCON512 ? PQScheme::DILITHIUM2 : PQScheme::FALCON512;
         uint256 c;
-        BOOST_REQUIRE(PQParseCommitmentScript(PQCommitmentScript(schemes[i], Commit()), out, c));
-        BOOST_CHECK(out == schemes[i]);
+        BOOST_REQUIRE(PQParseCommitmentScript(s, scheme, c));
+        BOOST_CHECK(scheme == cases[i].scheme);
         BOOST_CHECK(c == Commit());
     }
 }
 
-BOOST_AUTO_TEST_CASE(parse_accepts_the_canonical_form)
+// A script that parses only if it is exactly the canonical 38 bytes. Each is a canonical one with one thing changed.
+BOOST_AUTO_TEST_CASE(parse_rejects_everything_but_the_canonical_form)
 {
+    const std::string good = "6a24" "464c4331" + COMMIT_HEX; // Falcon
+    const struct {
+        const char* why;
+        std::string hex;
+    } bad[] = {
+        {"empty", ""},
+        {"37 bytes", good.substr(0, good.size() - 2)},
+        {"39 bytes", good + "00"},
+        {"non-minimal PUSHDATA1, 39 bytes", "6a4c24464c4331" + COMMIT_HEX},
+        {"not OP_RETURN", "6b" + good.substr(2)},
+        {"wrong push length at the right total size", "6a25" + good.substr(4)},
+        {"Raccoon-G tag RCG4", "6a24" "52434734" + COMMIT_HEX},
+        {"zero tag", "6a24" "00000000" + COMMIT_HEX},
+        {"FLC2", "6a24" "464c4332" + COMMIT_HEX},
+        {"DIL3", "6a24" "44494c33" + COMMIT_HEX},
+        {"lowercase flc1", "6a24" "666c6331" + COMMIT_HEX},
+        {"lowercase dil2", "6a24" "64696c32" + COMMIT_HEX},
+        {"36 bytes split across two pushes", "6a" "04464c4331" "1f" + COMMIT_HEX.substr(0, 62)},
+        {"a second push after the commitment", good + "0100"},
+    };
     PQScheme s;
     uint256 c;
-    BOOST_CHECK(PQParseCommitmentScript(FromHex(GoodFalcon()), s, c));
+    BOOST_CHECK(PQParseCommitmentScript(FromHex(good), s, c));
     BOOST_CHECK(s == PQScheme::FALCON512);
-}
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+        BOOST_CHECK_MESSAGE(!PQParseCommitmentScript(FromHex(bad[i].hex), s, c), bad[i].why);
 
-BOOST_AUTO_TEST_CASE(rejects_wrong_length)
-{
-    PQScheme s;
-    uint256 c;
-    BOOST_CHECK(!PQParseCommitmentScript(CScript(), s, c));
-    BOOST_CHECK(!PQParseCommitmentScript(FromHex(GoodFalcon().substr(0, GoodFalcon().size() - 2)), s, c)); // 37 bytes
-    BOOST_CHECK(!PQParseCommitmentScript(FromHex(GoodFalcon() + "00"), s, c)); // 39 bytes
-    // Same payload with a non-minimal PUSHDATA1 (6a 4c 24 ...) is 39 bytes.
-    BOOST_CHECK(!PQParseCommitmentScript(FromHex("6a4c24464c4331" + COMMIT_HEX), s, c));
-}
-
-BOOST_AUTO_TEST_CASE(rejects_wrong_opcode_bytes)
-{
-    PQScheme s;
-    uint256 c;
-    std::string g = GoodFalcon();
-    BOOST_CHECK(!PQParseCommitmentScript(FromHex("6b" + g.substr(2)), s, c)); // not OP_RETURN
-    BOOST_CHECK(!PQParseCommitmentScript(FromHex("6a25" + g.substr(4)), s, c)); // wrong push length, right total size
-}
-
-BOOST_AUTO_TEST_CASE(rejects_unknown_tag)
-{
-    PQScheme s;
-    uint256 c;
-    BOOST_CHECK(!PQParseCommitmentScript(FromHex("6a24" "52434734" + COMMIT_HEX), s, c)); // RCG4: Raccoon-G is out of scope
-    BOOST_CHECK(!PQParseCommitmentScript(FromHex("6a24" "00000000" + COMMIT_HEX), s, c));
-    BOOST_CHECK(!PQParseCommitmentScript(FromHex("6a24" "464c4332" + COMMIT_HEX), s, c)); // FLC2
-}
-
-BOOST_AUTO_TEST_CASE(rejects_lowercase_tag)
-{
-    PQScheme s;
-    uint256 c;
-    BOOST_CHECK(!PQParseCommitmentScript(FromHex("6a24" "666c6331" + COMMIT_HEX), s, c)); // flc1
-    BOOST_CHECK(!PQParseCommitmentScript(FromHex("6a24" "64696c32" + COMMIT_HEX), s, c)); // dil2
-}
-
-BOOST_AUTO_TEST_CASE(rejects_extra_push)
-{
-    PQScheme s;
-    uint256 c;
-    // 36 bytes of payload split across two pushes is still 38 bytes with a different shape.
-    BOOST_CHECK(!PQParseCommitmentScript(FromHex("6a" "04464c4331" "1f" + COMMIT_HEX.substr(0, 62)), s, c));
-    // A second push after the commitment.
-    BOOST_CHECK(!PQParseCommitmentScript(FromHex(GoodFalcon() + "0100"), s, c));
-}
-
-BOOST_AUTO_TEST_CASE(failed_parse_leaves_outputs_untouched)
-{
-    PQScheme s = PQScheme::DILITHIUM2;
-    uint256 c = Commit();
+    // A failed parse leaves the outputs alone.
+    s = PQScheme::DILITHIUM2;
+    c = Commit();
     BOOST_CHECK(!PQParseCommitmentScript(CScript(), s, c));
     BOOST_CHECK(s == PQScheme::DILITHIUM2);
     BOOST_CHECK(c == Commit());
