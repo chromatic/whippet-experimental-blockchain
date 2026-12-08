@@ -1,0 +1,194 @@
+// Copyright (c) 2026 The Whippet Core developers
+// Distributed under the MIT software license, see the accompanying
+// file COPYING or http://www.opensource.org/licenses/mit-license.php.
+
+#include "pqcrypto.h"
+
+#include "data/mldsa44_acvp.json.h"
+#include "data/mldsa44_wycheproof.json.h"
+
+#include "test/test_bitcoin.h"
+#include "uint256.h"
+#include "utilstrencodings.h"
+
+#include <boost/test/unit_test.hpp>
+
+#include <univalue.h>
+
+extern UniValue read_json(const std::string& jsondata);
+
+namespace {
+
+typedef std::vector<unsigned char> Bytes;
+
+const uint256 MSG_A = uint256S("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff");
+const uint256 MSG_B = uint256S("ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100");
+
+// read_json accepts a top-level array only, so each data file wraps its object in one.
+UniValue LoadAcvp()
+{
+    return read_json(std::string(json_tests::mldsa44_acvp, json_tests::mldsa44_acvp + sizeof(json_tests::mldsa44_acvp)))[0];
+}
+
+UniValue LoadWycheproof()
+{
+    return read_json(std::string(json_tests::mldsa44_wycheproof, json_tests::mldsa44_wycheproof + sizeof(json_tests::mldsa44_wycheproof)))[0];
+}
+
+// One signed message under a fresh key.
+struct Signed {
+    Bytes pub, priv, sig;
+};
+
+Signed MakeSigned(const uint256& msg)
+{
+    Signed s;
+    BOOST_REQUIRE(PQGenerateKeyPair(PQScheme::DILITHIUM2, s.pub, s.priv));
+    BOOST_REQUIRE(PQSign(PQScheme::DILITHIUM2, s.priv, msg, s.sig));
+    return s;
+}
+
+} // namespace
+
+BOOST_FIXTURE_TEST_SUITE(pqcrypto_tests, BasicTestingSetup)
+
+BOOST_AUTO_TEST_CASE(sizes_and_capabilities)
+{
+    BOOST_CHECK_EQUAL(PQPubKeySize(PQScheme::FALCON512), 897u);
+    BOOST_CHECK_EQUAL(PQPubKeySize(PQScheme::DILITHIUM2), 1312u);
+    BOOST_CHECK(!PQSchemeHasCrypto(PQScheme::FALCON512));
+    BOOST_CHECK(PQSchemeHasCrypto(PQScheme::DILITHIUM2));
+}
+
+// Official FIPS 204 vectors (NIST ACVP), ML-DSA-44 only.
+BOOST_AUTO_TEST_CASE(mldsa_acvp)
+{
+    UniValue v = LoadAcvp();
+
+    const UniValue& keygen = v["keygen"].get_array();
+    BOOST_REQUIRE_EQUAL(keygen.size(), 25u);
+    for (size_t i = 0; i < keygen.size(); i++) {
+        Bytes pub, priv;
+        BOOST_REQUIRE_MESSAGE(PQKeyPairFromSeed(PQScheme::DILITHIUM2, ParseHex(keygen[i]["seed"].get_str()), pub, priv), "keygen " << i);
+        BOOST_CHECK_MESSAGE(HexStr(pub) == keygen[i]["pk"].get_str(), "keygen pk " << i);
+        BOOST_CHECK_MESSAGE(HexStr(priv) == keygen[i]["sk"].get_str(), "keygen sk " << i);
+    }
+
+    const UniValue& sigver = v["sigver"].get_array();
+    BOOST_REQUIRE_EQUAL(sigver.size(), 15u);
+    size_t accepted = 0;
+    for (size_t i = 0; i < sigver.size(); i++) {
+        bool ok = PQVerify(PQScheme::DILITHIUM2, ParseHex(sigver[i]["pk"].get_str()), ParseHex(sigver[i]["msg"].get_str()),
+                           ParseHex(sigver[i]["ctx"].get_str()), ParseHex(sigver[i]["sig"].get_str()));
+        BOOST_CHECK_MESSAGE(ok == sigver[i]["valid"].isTrue(), "sigver " << i);
+        accepted += ok;
+    }
+    BOOST_CHECK_EQUAL(accepted, 3u); // guards against a verifier that rejects everything
+}
+
+BOOST_AUTO_TEST_CASE(mldsa_wycheproof_invalid_rejected)
+{
+    UniValue v = LoadWycheproof();
+    const UniValue& cases = v["cases"].get_array();
+    BOOST_REQUIRE_EQUAL(cases.size(), 180u);
+    size_t accepted = 0;
+    for (size_t i = 0; i < cases.size(); i++) {
+        bool ok = PQVerify(PQScheme::DILITHIUM2, ParseHex(cases[i]["pk"].get_str()), ParseHex(cases[i]["msg"].get_str()),
+                           ParseHex(cases[i]["ctx"].get_str()), ParseHex(cases[i]["sig"].get_str()));
+        BOOST_CHECK_MESSAGE(ok == cases[i]["valid"].isTrue(),
+                            "wycheproof tcId " << cases[i]["id"].getValStr() << ": " << cases[i]["comment"].get_str());
+        accepted += ok;
+    }
+    BOOST_CHECK_EQUAL(accepted, 77u);
+}
+
+BOOST_AUTO_TEST_CASE(mldsa_roundtrip)
+{
+    Signed s = MakeSigned(MSG_A);
+    BOOST_CHECK_EQUAL(s.pub.size(), 1312u);
+    BOOST_CHECK_EQUAL(s.priv.size(), 2560u);
+    BOOST_CHECK_EQUAL(s.sig.size(), 2420u);
+    BOOST_CHECK(PQVerify(PQScheme::DILITHIUM2, s.pub, MSG_A, s.sig));
+}
+
+BOOST_AUTO_TEST_CASE(context_is_bound)
+{
+    Signed s;
+    BOOST_REQUIRE(PQGenerateKeyPair(PQScheme::DILITHIUM2, s.pub, s.priv));
+    Bytes msg(MSG_A.begin(), MSG_A.end());
+    Bytes ctx_a(1, 'a'), ctx_b(1, 'b');
+    BOOST_REQUIRE(PQSign(PQScheme::DILITHIUM2, s.priv, msg, ctx_a, s.sig));
+    BOOST_CHECK(PQVerify(PQScheme::DILITHIUM2, s.pub, msg, ctx_a, s.sig));
+    BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, s.pub, msg, ctx_b, s.sig));
+    BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, s.pub, msg, Bytes(), s.sig));
+    // The uint256 overloads use the empty context.
+    BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, s.pub, MSG_A, s.sig));
+    // A context over 255 bytes is refused, never truncated.
+    Bytes sig2;
+    BOOST_CHECK(!PQSign(PQScheme::DILITHIUM2, s.priv, msg, Bytes(256, 'x'), sig2));
+}
+
+BOOST_AUTO_TEST_CASE(tampered_sig_fails)
+{
+    Signed s = MakeSigned(MSG_A);
+    for (size_t pos : {size_t(0), size_t(31), size_t(1000), s.sig.size() - 1}) {
+        Bytes bad = s.sig;
+        bad[pos] ^= 0x01;
+        BOOST_CHECK_MESSAGE(!PQVerify(PQScheme::DILITHIUM2, s.pub, MSG_A, bad), "flip at " << pos);
+    }
+}
+
+BOOST_AUTO_TEST_CASE(wrong_message_fails)
+{
+    Signed s = MakeSigned(MSG_A);
+    BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, s.pub, MSG_B, s.sig));
+}
+
+BOOST_AUTO_TEST_CASE(wrong_key_fails)
+{
+    Signed s = MakeSigned(MSG_A);
+    Signed other = MakeSigned(MSG_A);
+    BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, other.pub, MSG_A, s.sig));
+}
+
+BOOST_AUTO_TEST_CASE(wrong_lengths_fail)
+{
+    Signed s = MakeSigned(MSG_A);
+    Bytes sig_short(s.sig.begin(), s.sig.end() - 1);
+    Bytes sig_long = s.sig;
+    sig_long.push_back(0);
+    Bytes pub_short(s.pub.begin(), s.pub.end() - 1);
+    Bytes pub_long = s.pub;
+    pub_long.push_back(0);
+    BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, s.pub, MSG_A, sig_short));
+    BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, s.pub, MSG_A, sig_long));
+    BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, pub_short, MSG_A, s.sig));
+    BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, pub_long, MSG_A, s.sig));
+    BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, Bytes(), MSG_A, s.sig));
+    BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, s.pub, MSG_A, Bytes()));
+}
+
+// The last omega + k bytes of a signature are the hint encoding. A cumulative
+// count above omega (80) must be rejected, not read out of range.
+BOOST_AUTO_TEST_CASE(noncanonical_hint_fails)
+{
+    Signed s = MakeSigned(MSG_A);
+    Bytes bad = s.sig;
+    bad[bad.size() - 1] = 0xff;
+    BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, s.pub, MSG_A, bad));
+    bad = s.sig;
+    bad[bad.size() - 4] = 81; // first of the four cumulative counts
+    BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, s.pub, MSG_A, bad));
+}
+
+BOOST_AUTO_TEST_CASE(falcon_has_no_crypto)
+{
+    Bytes pub, priv, sig;
+    BOOST_CHECK(!PQGenerateKeyPair(PQScheme::FALCON512, pub, priv));
+    BOOST_CHECK(!PQKeyPairFromSeed(PQScheme::FALCON512, Bytes(32, 1), pub, priv));
+    BOOST_CHECK(!PQSign(PQScheme::FALCON512, Bytes(1281, 1), MSG_A, sig));
+    // A Falcon signature must never report valid, whatever the bytes.
+    BOOST_CHECK(!PQVerify(PQScheme::FALCON512, Bytes(897, 1), MSG_A, Bytes(657, 1)));
+}
+
+BOOST_AUTO_TEST_SUITE_END()

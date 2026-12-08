@@ -73,7 +73,9 @@ JSON_TEST_FILES = \
   test/data/tx_valid.json \
   test/data/sighash.json \
   test/data/uap_script_vectors.json \
-  test/data/uap_origin_vectors.json
+  test/data/uap_origin_vectors.json \
+  test/data/mldsa44_acvp.json \
+  test/data/mldsa44_wycheproof.json
 
 RAW_TEST_FILES =
 
@@ -90,6 +92,7 @@ BITCOIN_TESTS =\
   test/auxpow_tests.cpp \
   test/base32_tests.cpp \
   test/base58_tests.cpp \
+  test/pqcrypto_tests.cpp \
   test/base64_tests.cpp \
   test/bip32_tests.cpp \
   test/blockencodings_tests.cpp \

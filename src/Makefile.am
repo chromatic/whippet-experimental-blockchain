@@ -29,7 +29,7 @@ LIBWHTCOIN_COMMON=libwhippet_common.a
 LIBWHTCOIN_CONSENSUS=libwhippet_consensus.a
 LIBWHTCOIN_CLI=libwhippet_cli.a
 LIBWHTCOIN_UTIL=libwhippet_util.a
-LIBWHTCOIN_CRYPTO=crypto/libwhippet_crypto.a
+LIBWHTCOIN_CRYPTO=crypto/libwhippet_crypto.a crypto/libwhippet_mldsa.a
 LIBWHTCOINQT=qt/libwhippetqt.a
 LIBSECP256K1=secp256k1/libsecp256k1.la
 
@@ -282,6 +282,16 @@ crypto_libwhippet_crypto_a_SOURCES = \
   crypto/sha512.cpp \
   crypto/sha512.h
 
+# mldsa-native: vendored C, built as its own archive. It follows
+# libwhippet_crypto.a on every link line and calls randombytes(), which
+# pqcrypto.cpp (libwhippet_common.a) defines.
+crypto_libwhippet_mldsa_a_CPPFLAGS = $(AM_CPPFLAGS) -I$(srcdir)/crypto/mldsa
+crypto_libwhippet_mldsa_a_CFLAGS = $(AM_CFLAGS) $(PIE_FLAGS)
+crypto_libwhippet_mldsa_a_SOURCES = \
+  crypto/mldsa/mldsa_native.c \
+  crypto/mldsa/mldsa_native.h \
+  crypto/mldsa/mldsa_native_config.h
+
 # only include SSE2 scrypt sources if USE_SCRYPT_SSE2 is defined
 if USE_SCRYPT_SSE2
 crypto_libwhippet_crypto_a_SOURCES += crypto/scrypt-sse2.cpp
@@ -347,6 +357,8 @@ libwhippet_common_a_SOURCES = \
   protocol.cpp \
   scheduler.cpp \
   script/sign.cpp \
+  pqcrypto.cpp \
+  pqcrypto.h \
   script/standard.cpp \
   warnings.cpp \
   $(BITCOIN_CORE_H)
@@ -497,7 +509,45 @@ CLEANFILES += zmq/*.gcda zmq/*.gcno
 
 DISTCLEANFILES = obj/build.h
 
-EXTRA_DIST = $(CTAES_DIST)
+# Vendored mldsa-native files that are not compiled directly (included by mldsa_native.c).
+MLDSA_DIST = \
+  crypto/mldsa/LICENSE \
+  crypto/mldsa/VENDORED.md \
+  crypto/mldsa/src/capability.h \
+  crypto/mldsa/src/cbmc.h \
+  crypto/mldsa/src/common.h \
+  crypto/mldsa/src/context.h \
+  crypto/mldsa/src/ct.c \
+  crypto/mldsa/src/ct.h \
+  crypto/mldsa/src/debug.c \
+  crypto/mldsa/src/debug.h \
+  crypto/mldsa/src/fips202/fips202.c \
+  crypto/mldsa/src/fips202/fips202.h \
+  crypto/mldsa/src/fips202/fips202x4.c \
+  crypto/mldsa/src/fips202/fips202x4.h \
+  crypto/mldsa/src/fips202/keccakf1600.c \
+  crypto/mldsa/src/fips202/keccakf1600.h \
+  crypto/mldsa/src/packing.c \
+  crypto/mldsa/src/packing.h \
+  crypto/mldsa/src/params.h \
+  crypto/mldsa/src/poly.c \
+  crypto/mldsa/src/poly.h \
+  crypto/mldsa/src/poly_kl.c \
+  crypto/mldsa/src/poly_kl.h \
+  crypto/mldsa/src/polyvec.c \
+  crypto/mldsa/src/polyvec.h \
+  crypto/mldsa/src/polyvec_lazy.c \
+  crypto/mldsa/src/polyvec_lazy.h \
+  crypto/mldsa/src/randombytes.h \
+  crypto/mldsa/src/reduce.h \
+  crypto/mldsa/src/rounding.h \
+  crypto/mldsa/src/sign.c \
+  crypto/mldsa/src/sign.h \
+  crypto/mldsa/src/symmetric.h \
+  crypto/mldsa/src/sys.h \
+  crypto/mldsa/src/zetas.inc
+
+EXTRA_DIST = $(CTAES_DIST) $(MLDSA_DIST)
 
 
 config/bitcoin-config.h: config/stamp-h1
