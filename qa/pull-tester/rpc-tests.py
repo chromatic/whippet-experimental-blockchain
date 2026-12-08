@@ -194,6 +194,8 @@ testScripts = [
     'uap_output_provenance.py',
     'uap_swap.py',
     'uap_marketplace_attacks.py',
+    # PQ Phase 1: Ed Tubbs's commitments and carriers
+    'pq_phase1.py',
 ]
 if ENABLE_ZMQ:
     testScripts.append('zmq_test.py')
