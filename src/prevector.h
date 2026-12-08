@@ -275,6 +275,10 @@ public:
 
     prevector& operator=(prevector<N, T, Size, Diff>&& other) {
         if (this != &other) {
+            clear();
+            if (!is_direct()) {
+                free(_union.indirect);
+            }
             _union = {};
             _size = 0;
             swap(other);

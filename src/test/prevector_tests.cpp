@@ -5,6 +5,10 @@
 #include <vector>
 #include "prevector.h"
 
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
+
 #include "serialize.h"
 #include "streams.h"
 
@@ -261,6 +265,34 @@ BOOST_AUTO_TEST_CASE(PrevectorTestInt)
             }
         }
     }
+}
+
+// Move assignment onto a vector that already lives on the heap must free that buffer.
+BOOST_AUTO_TEST_CASE(PrevectorMoveAssignFreesOldBuffer)
+{
+    typedef prevector<28, unsigned char> pv;
+    const std::vector<unsigned char> big(1500, 7);
+    pv target(big.begin(), big.end());
+
+    // The values: the target takes the source's, and the source is left empty.
+    pv source(big.begin(), big.begin() + 100);
+    target = std::move(source);
+    BOOST_CHECK_EQUAL(target.size(), 100u);
+    BOOST_CHECK(std::equal(target.begin(), target.end(), big.begin()));
+    BOOST_CHECK_EQUAL(source.size(), 0u);
+
+#if defined(__GLIBC__)
+    // The buffers: 1,000 assignments over a 1,500-byte heap buffer leak about 1.5 MB if the
+    // old buffer is dropped, and none if it is freed. Allow 100 KB of allocator slack.
+    target = pv(big.begin(), big.end());
+    const int before = mallinfo().uordblks;
+    for (int i = 0; i < 1000; i++) {
+        pv t(big.begin(), big.end());
+        target = std::move(t);
+    }
+    const int after = mallinfo().uordblks;
+    BOOST_CHECK_MESSAGE(after - before < 100 * 1000, "leaked " << (after - before) << " bytes");
+#endif
 }
 
 BOOST_AUTO_TEST_SUITE_END()
