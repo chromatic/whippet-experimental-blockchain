@@ -156,42 +156,44 @@ BOOST_AUTO_TEST_CASE(context_is_bound)
     BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, s.pub, msg, Bytes(), s.sig));
     // The uint256 overloads use the empty context.
     BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, s.pub, MSG_A, s.sig));
-    // A context over 255 bytes is refused, never truncated.
-    Bytes sig2;
-    BOOST_CHECK(!PQSign(PQScheme::DILITHIUM2, s.priv, msg, Bytes(256, 'x'), sig2));
+
+    // 255 bytes is the longest context. One more is refused, never truncated.
+    Bytes sig255, sig256;
+    BOOST_CHECK(PQSign(PQScheme::DILITHIUM2, s.priv, msg, Bytes(PQ_MAX_CONTEXT_SIZE, 'x'), sig255));
+    BOOST_CHECK(PQVerify(PQScheme::DILITHIUM2, s.pub, msg, Bytes(PQ_MAX_CONTEXT_SIZE, 'x'), sig255));
+    BOOST_CHECK(!PQSign(PQScheme::DILITHIUM2, s.priv, msg, Bytes(PQ_MAX_CONTEXT_SIZE + 1, 'x'), sig256));
+    BOOST_CHECK(sig256.empty());
+    BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, s.pub, msg, Bytes(PQ_MAX_CONTEXT_SIZE + 1, 'x'), sig255));
 }
 
-BOOST_AUTO_TEST_CASE(tampered_sig_fails)
+// Everything that must fail to verify, one change at a time from a good signature.
+BOOST_AUTO_TEST_CASE(verify_rejects_what_does_not_match)
 {
     Signed s = MakeSigned(MSG_A);
+    Signed other = MakeSigned(MSG_A);
+    BOOST_REQUIRE(PQVerify(PQScheme::DILITHIUM2, s.pub, MSG_A, s.sig));
+    BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, s.pub, MSG_B, s.sig));     // another message
+    BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, other.pub, MSG_A, s.sig)); // another key
+
     for (size_t pos : {size_t(0), size_t(31), size_t(1000), s.sig.size() - 1}) {
         Bytes bad = s.sig;
         bad[pos] ^= 0x01;
         BOOST_CHECK_MESSAGE(!PQVerify(PQScheme::DILITHIUM2, s.pub, MSG_A, bad), "flip at " << pos);
     }
-}
 
-BOOST_AUTO_TEST_CASE(wrong_message_fails)
-{
-    Signed s = MakeSigned(MSG_A);
-    BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, s.pub, MSG_B, s.sig));
-}
+    // The last omega + k bytes of a signature are the hint encoding. A cumulative
+    // count above omega (80) must be rejected, not read out of range.
+    Bytes bad = s.sig;
+    bad[bad.size() - 1] = 0xff;
+    BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, s.pub, MSG_A, bad));
+    bad = s.sig;
+    bad[bad.size() - 4] = 81; // first of the four cumulative counts
+    BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, s.pub, MSG_A, bad));
 
-BOOST_AUTO_TEST_CASE(wrong_key_fails)
-{
-    Signed s = MakeSigned(MSG_A);
-    Signed other = MakeSigned(MSG_A);
-    BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, other.pub, MSG_A, s.sig));
-}
-
-BOOST_AUTO_TEST_CASE(wrong_lengths_fail)
-{
-    Signed s = MakeSigned(MSG_A);
-    Bytes sig_short(s.sig.begin(), s.sig.end() - 1);
-    Bytes sig_long = s.sig;
+    // A length that is off by one, or empty, is refused before the library sees it.
+    Bytes sig_short(s.sig.begin(), s.sig.end() - 1), sig_long = s.sig;
     sig_long.push_back(0);
-    Bytes pub_short(s.pub.begin(), s.pub.end() - 1);
-    Bytes pub_long = s.pub;
+    Bytes pub_short(s.pub.begin(), s.pub.end() - 1), pub_long = s.pub;
     pub_long.push_back(0);
     BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, s.pub, MSG_A, sig_short));
     BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, s.pub, MSG_A, sig_long));
@@ -201,27 +203,34 @@ BOOST_AUTO_TEST_CASE(wrong_lengths_fail)
     BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, s.pub, MSG_A, Bytes()));
 }
 
-// The last omega + k bytes of a signature are the hint encoding. A cumulative
-// count above omega (80) must be rejected, not read out of range.
-BOOST_AUTO_TEST_CASE(noncanonical_hint_fails)
+// A wrong-size key or seed is refused, and an output that was passed in is cleared, not left half written.
+BOOST_AUTO_TEST_CASE(sign_and_keygen_refuse_wrong_sizes)
 {
     Signed s = MakeSigned(MSG_A);
-    Bytes bad = s.sig;
-    bad[bad.size() - 1] = 0xff;
-    BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, s.pub, MSG_A, bad));
-    bad = s.sig;
-    bad[bad.size() - 4] = 81; // first of the four cumulative counts
-    BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, s.pub, MSG_A, bad));
+    for (int delta = -1; delta <= 1; delta++) {
+        Bytes priv(s.priv.size() + delta, 1);
+        Bytes sig(3, 9);
+        BOOST_CHECK_MESSAGE(PQSign(PQScheme::DILITHIUM2, priv, MSG_A, sig) == (delta == 0), "private key of " << priv.size() << " bytes");
+        if (delta != 0)
+            BOOST_CHECK(sig.empty());
+    }
+
+    for (size_t len : {size_t(0), size_t(31), size_t(33), size_t(64)}) {
+        Bytes pub(3, 9), priv(3, 9);
+        BOOST_CHECK_MESSAGE(!PQKeyPairFromSeed(PQScheme::DILITHIUM2, Bytes(len, 1), pub, priv), "seed of " << len << " bytes");
+        BOOST_CHECK(pub.empty() && priv.empty());
+    }
 }
 
 BOOST_AUTO_TEST_CASE(falcon_has_no_crypto)
 {
-    Bytes pub, priv, sig;
+    Bytes pub(3, 9), priv(3, 9), sig(3, 9);
     BOOST_CHECK(!PQGenerateKeyPair(PQScheme::FALCON512, pub, priv));
     BOOST_CHECK(!PQKeyPairFromSeed(PQScheme::FALCON512, Bytes(32, 1), pub, priv));
     BOOST_CHECK(!PQSign(PQScheme::FALCON512, Bytes(1281, 1), MSG_A, sig));
     // A Falcon signature must never report valid, whatever the bytes.
     BOOST_CHECK(!PQVerify(PQScheme::FALCON512, Bytes(897, 1), MSG_A, Bytes(657, 1)));
+    BOOST_CHECK(pub.empty() && priv.empty() && sig.empty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()
