@@ -143,30 +143,53 @@ What holds the growth down today is price. Every carrier needs 1 WHT locked unti
 - **Phase 1 and Phase 2 don't interoperate.** Ed's commitment is `SHA256(pubkey || signature)` and checks after the fact. The Phase 2 opcode commits to `SHA256(pubkey)` and checks at spend time. They can coexist on one chain.
 - **No wallet GUI.** The RPCs are the interface.
 
-## The testnet relay run (not run yet)
+## Testnet runs
 
-This is the last item in the plan. It's a hand-run check that two real testnet nodes relay a commit and a reveal at 6-second spacing. Nothing here has been run. It needs two nodes, testnet coins, and a public broadcast, so it waits for you.
+### A local two-node testnet (run 2026-12-08)
 
-Before you start:
+Two `whippetd` nodes in `-testnet` mode, on one machine, talking only to each other. This checks that relay, mining, and decoding work across two nodes with the real testnet parameters. It doesn't check the public network.
+
+The setup:
+
+- A private `-datadir` per node, on disk that isn't a real wallet's.
+- `-bind=127.0.0.1`, `-connect=<the other node>`, `-dnsseed=0`, `-discover=0`, `-upnp=0`, so nothing reaches or hears from an outside peer. Each node lists only the other as a peer.
+- `-acceptnonstdtxn=0`, so that relay proves policy accepts the transactions.
+- Node A mined 48 blocks with `generate` on the CPU (testnet's proof-of-work limit is low enough). Coinbases mature after 30 blocks below height 240.
+
+Results, from a script that drove the flow above against the two nodes:
+
+| | Dilithium2 | Falcon, 1 part | Falcon, 2 parts |
+|---|---|---|---|
+| TX_C size | 300 bytes | 236 bytes | 269 bytes |
+| TX_C seen on node B after | 1.7 s | 2.4 s | 2.4 s |
+| TX_C confirmed at height | 49 | 51 | 53 |
+| TX_R size | 4,004 bytes | 1,675 bytes | 1,787 bytes |
+| TX_R seen on node B after | 2.9 s | 2.3 s | 2.3 s |
+| TX_R confirmed at height | 50 | 52 | 54 |
+| Blocks between the two confirmations | 1 | 1 | 1 |
+| Relay rejections | none | none | none |
+| `decodepqcarrier` on node B matches | yes | yes | yes |
+| `verifypq` on node B, with the commitment | true | not available | not available |
+
+The reveal sizes match the unit tests to the byte (4,004, 1,675, and 1,787), so the fee table above holds on a running node.
+
+What these numbers don't tell you:
+
+- **The relay times** are inventory trickle on a loopback link, from one run each. Everything arrived in 1.7 to 2.9 seconds, with no sign that the larger reveals relay much more slowly. Treat differences of a second as noise.
+- **The mining times** are CPU luck at a testnet difficulty of about 1e-6. They say nothing about 6-second spacing.
+- **The Falcon runs** used synthetic bytes. Nothing checked a Falcon signature.
+
+### The public testnet (not run)
+
+Nothing has been broadcast on the public testnet. It needs testnet coins and real peers, so it waits for a person to do it.
 
 1. Use a private `-datadir` for each node. Never reuse `~/.whippet` or `~/.dogecoin`, because those hold real wallets.
-2. Start both nodes with `-testnet` and `-acceptnonstdtxn=0`, so that relaying proves policy accepts the transactions.
+2. Start both nodes with `-testnet` and `-acceptnonstdtxn=0`.
 3. Fund node A with testnet coins (the faucet tooling is in `contrib/faucet/`, if you run one). Wait for the coins to mature.
-4. Connect the nodes to each other with `addnode`. Confirm `getpeerinfo` on B lists A.
+4. Connect the nodes with `addnode`. Confirm `getpeerinfo` on B lists A.
+5. Follow the flow above with Dilithium2 and with Falcon, and record the same rows as the table.
 
-Then follow the flow above with Dilithium2 and with Falcon (synthetic bytes are fine on testnet). Record the results below.
-
-| Item | Dilithium2 | Falcon, 1 part |
-|---|---|---|
-| TX_C txid | _to be filled in_ | _to be filled in_ |
-| TX_C seen on node B after (seconds) | _to be filled in_ | _to be filled in_ |
-| TX_C confirmed at height | _to be filled in_ | _to be filled in_ |
-| TX_R txid | _to be filled in_ | _to be filled in_ |
-| TX_R seen on node B after (seconds) | _to be filled in_ | _to be filled in_ |
-| TX_R confirmed at height | _to be filled in_ | _to be filled in_ |
-| Blocks between TX_C and TX_R confirmations | _to be filled in_ | _to be filled in_ |
-| Relay rejection reasons, if any | _to be filled in_ | _to be filled in_ |
-| `decodepqcarrier` on node B matches | _to be filled in_ | _to be filled in_ |
+The rows that only a public run can fill in are the confirmation times at real 6-second spacing and any relay rejection by peers that aren't ours.
 
 ## Findings from the reference code
 
