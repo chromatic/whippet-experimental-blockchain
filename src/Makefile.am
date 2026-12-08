@@ -359,6 +359,8 @@ libwhippet_common_a_SOURCES = \
   script/sign.cpp \
   pqcrypto.cpp \
   pqcrypto.h \
+  pqcommit.cpp \
+  pqcommit.h \
   script/standard.cpp \
   warnings.cpp \
   $(BITCOIN_CORE_H)
