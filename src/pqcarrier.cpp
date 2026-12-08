@@ -25,11 +25,26 @@ const size_t FULL_LEN_MAX = 0xffff;
 const unsigned char VERSION = 0x01;
 const char* const REVEAL_SUFFIX = "FULL";
 
-const PQScheme ALL_SCHEMES[] = {PQScheme::FALCON512, PQScheme::DILITHIUM2};
-
 std::string Tag8(PQScheme scheme)
 {
     return std::string(PQTag(scheme)) + REVEAL_SUFFIX;
+}
+
+// The scheme whose reveal tag is exactly these bytes. The length check comes first:
+// std::equal over a longer range would read past the end of the expected tag.
+bool SchemeFromTag8(const Bytes& tag, PQScheme& scheme)
+{
+    if (tag.size() != TAG8_SIZE)
+        return false;
+    const std::vector<PQScheme>& all = PQAllSchemes();
+    for (size_t i = 0; i < all.size(); i++) {
+        const std::string want = Tag8(all[i]);
+        if (std::equal(tag.begin(), tag.end(), want.begin())) {
+            scheme = all[i];
+            return true;
+        }
+    }
+    return false;
 }
 
 Bytes MakeHeader(size_t index, size_t total, size_t pkLen, size_t fullLen)
@@ -104,18 +119,7 @@ bool ParsePart(const CScript& s, size_t n, ParsedPart& out, std::string& error)
         return false;
     }
 
-    const Bytes& tag = pushes[0];
-    bool known = false;
-    if (tag.size() == TAG8_SIZE) {
-        for (size_t i = 0; i < sizeof(ALL_SCHEMES) / sizeof(ALL_SCHEMES[0]); i++) {
-            std::string want = Tag8(ALL_SCHEMES[i]);
-            if (std::equal(tag.begin(), tag.end(), want.begin())) {
-                out.scheme = ALL_SCHEMES[i];
-                known = true;
-            }
-        }
-    }
-    if (!known) {
+    if (!SchemeFromTag8(pushes[0], out.scheme)) {
         error = Err(n, "unknown reveal tag");
         return false;
     }
@@ -210,12 +214,8 @@ bool PQLooksLikeCarrierScriptSig(const CScript& scriptSig)
 {
     if (scriptSig.size() < 1 + TAG8_SIZE || scriptSig[0] != TAG8_SIZE)
         return false;
-    for (size_t i = 0; i < sizeof(ALL_SCHEMES) / sizeof(ALL_SCHEMES[0]); i++) {
-        const std::string tag = Tag8(ALL_SCHEMES[i]);
-        if (std::equal(tag.begin(), tag.end(), scriptSig.begin() + 1))
-            return true;
-    }
-    return false;
+    PQScheme ignored;
+    return SchemeFromTag8(Bytes(scriptSig.begin() + 1, scriptSig.begin() + 1 + TAG8_SIZE), ignored);
 }
 
 bool PQParseCarrier(const std::vector<CScript>& scriptSigs, PQPayload& out, std::string& error)

@@ -45,19 +45,28 @@ typedef std::vector<unsigned char> Bytes;
 /** The BIP's stated minimum for one carrier output (1 DOGE). Also enough to fund the reveal. */
 const CAmount PQ_MIN_CARRIER_VALUE = COIN;
 
+// "falcon512 or dilithium2", "a, b, or c" for three or more.
+std::string SchemeChoices()
+{
+    const std::vector<PQScheme>& all = PQAllSchemes();
+    std::string out;
+    for (size_t i = 0; i < all.size(); i++) {
+        if (i > 0)
+            out += (all.size() > 2 ? ", " : " ");
+        if (i > 0 && i + 1 == all.size())
+            out += "or ";
+        out += PQSchemeName(all[i]);
+    }
+    return out;
+}
+
 PQScheme ParseScheme(const UniValue& v)
 {
     const std::string s = v.get_str();
-    if (s == "falcon512")
-        return PQScheme::FALCON512;
-    if (s == "dilithium2")
-        return PQScheme::DILITHIUM2;
-    throw JSONRPCError(RPC_INVALID_PARAMETER, "Unknown scheme '" + s + "'. Use falcon512 or dilithium2.");
-}
-
-const char* SchemeName(PQScheme scheme)
-{
-    return scheme == PQScheme::FALCON512 ? "falcon512" : "dilithium2";
+    PQScheme scheme;
+    if (!PQSchemeFromName(s, scheme))
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "Unknown scheme '" + s + "'. Use " + SchemeChoices() + ".");
+    return scheme;
 }
 
 void RequireCrypto(PQScheme scheme)
@@ -104,7 +113,7 @@ PQPayload ParsePayload(const UniValue& scheme, const UniValue& pub, const UniVal
     p.pubkey = Hex(pub, "pubkeyhex");
     p.sig = Hex(sig, "sighex");
     if (p.pubkey.size() != PQPubKeySize(p.scheme))
-        throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("The public key must be %u bytes for %s", PQPubKeySize(p.scheme), SchemeName(p.scheme)));
+        throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("The public key must be %u bytes for %s", PQPubKeySize(p.scheme), PQSchemeName(p.scheme)));
     if (p.sig.empty() || p.pubkey.size() + p.sig.size() > 0xffff)
         throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("The signature must be between 1 and %u bytes", 0xffff - p.pubkey.size()));
     return p;
@@ -427,7 +436,7 @@ UniValue decodepqcarrier(const JSONRPCRequest& request)
 
     const uint256 commitment = PQCommitment(payload.pubkey, payload.sig);
     UniValue result(UniValue::VOBJ);
-    result.pushKV("scheme", SchemeName(payload.scheme));
+    result.pushKV("scheme", PQSchemeName(payload.scheme));
     result.pushKV("pubkey", HexStr(payload.pubkey));
     result.pushKV("sig", HexStr(payload.sig));
     result.pushKV("commitment", HexStr(commitment.begin(), commitment.end()));

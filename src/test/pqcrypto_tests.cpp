@@ -13,6 +13,8 @@
 
 #include <boost/test/unit_test.hpp>
 
+#include <set>
+
 #include <univalue.h>
 
 extern UniValue read_json(const std::string& jsondata);
@@ -51,6 +53,37 @@ Signed MakeSigned(const uint256& msg)
 } // namespace
 
 BOOST_FIXTURE_TEST_SUITE(pqcrypto_tests, BasicTestingSetup)
+
+BOOST_AUTO_TEST_CASE(scheme_registry)
+{
+    const std::vector<PQScheme>& all = PQAllSchemes();
+    BOOST_REQUIRE_EQUAL(all.size(), 2u);
+    std::set<std::string> names, tags;
+    for (size_t i = 0; i < all.size(); i++) {
+        const std::string name = PQSchemeName(all[i]);
+        PQScheme back = all[(i + 1) % all.size()];
+        BOOST_CHECK_MESSAGE(PQSchemeFromName(name, back) && back == all[i], "scheme " << i);
+        BOOST_CHECK_EQUAL(std::string(PQTag(all[i])).size(), 4u);
+        names.insert(name);
+        tags.insert(PQTag(all[i]));
+    }
+    BOOST_CHECK_EQUAL(names.size(), all.size());
+    BOOST_CHECK_EQUAL(tags.size(), all.size());
+
+    // The spellings are part of the RPC and the wire format.
+    BOOST_CHECK_EQUAL(std::string(PQSchemeName(PQScheme::FALCON512)), "falcon512");
+    BOOST_CHECK_EQUAL(std::string(PQSchemeName(PQScheme::DILITHIUM2)), "dilithium2");
+    BOOST_CHECK_EQUAL(std::string(PQTag(PQScheme::FALCON512)), "FLC1");
+    BOOST_CHECK_EQUAL(std::string(PQTag(PQScheme::DILITHIUM2)), "DIL2");
+
+    // An unknown name fails and leaves the output alone. Names are exact.
+    const char* bad[] = {"", "Falcon512", "falcon", "dilithium2 ", "raccoong"};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        PQScheme s = PQScheme::DILITHIUM2;
+        BOOST_CHECK_MESSAGE(!PQSchemeFromName(bad[i], s), "'" << bad[i] << "' was accepted");
+        BOOST_CHECK(s == PQScheme::DILITHIUM2);
+    }
+}
 
 BOOST_AUTO_TEST_CASE(sizes_and_capabilities)
 {

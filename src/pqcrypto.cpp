@@ -26,6 +26,29 @@ const size_t FALCON512_PUB_SIZE = 897;
 
 typedef std::vector<unsigned char> Bytes;
 
+// The one list of schemes. A new scheme is a new row here and an enum value.
+struct SchemeInfo {
+    PQScheme scheme;
+    const char* name; // the RPC spelling
+    const char* tag;  // four ASCII bytes in the commitment and reveal tags
+    size_t pubKeySize;
+    bool hasCrypto;
+};
+
+const SchemeInfo SCHEMES[] = {
+    {PQScheme::FALCON512, "falcon512", "FLC1", FALCON512_PUB_SIZE, false},
+    {PQScheme::DILITHIUM2, "dilithium2", "DIL2", MLDSA44_PUB_SIZE, true},
+};
+
+const SchemeInfo* Find(PQScheme scheme)
+{
+    for (size_t i = 0; i < sizeof(SCHEMES) / sizeof(SCHEMES[0]); i++) {
+        if (SCHEMES[i].scheme == scheme)
+            return &SCHEMES[i];
+    }
+    return NULL;
+}
+
 // mldsa-native takes NULL for an empty buffer, and &v[0] on an empty vector is undefined.
 const uint8_t* DataOrNull(const Bytes& v)
 {
@@ -46,20 +69,50 @@ extern "C" int randombytes(uint8_t* out, size_t outlen)
     return 0;
 }
 
+const std::vector<PQScheme>& PQAllSchemes()
+{
+    static const std::vector<PQScheme> all = [] {
+        std::vector<PQScheme> v;
+        for (size_t i = 0; i < sizeof(SCHEMES) / sizeof(SCHEMES[0]); i++)
+            v.push_back(SCHEMES[i].scheme);
+        return v;
+    }();
+    return all;
+}
+
+const char* PQSchemeName(PQScheme scheme)
+{
+    const SchemeInfo* info = Find(scheme);
+    return info ? info->name : "";
+}
+
+bool PQSchemeFromName(const std::string& name, PQScheme& scheme)
+{
+    for (size_t i = 0; i < sizeof(SCHEMES) / sizeof(SCHEMES[0]); i++) {
+        if (name == SCHEMES[i].name) {
+            scheme = SCHEMES[i].scheme;
+            return true;
+        }
+    }
+    return false;
+}
+
+const char* PQTag(PQScheme scheme)
+{
+    const SchemeInfo* info = Find(scheme);
+    return info ? info->tag : "";
+}
+
 size_t PQPubKeySize(PQScheme scheme)
 {
-    switch (scheme) {
-    case PQScheme::FALCON512:
-        return FALCON512_PUB_SIZE;
-    case PQScheme::DILITHIUM2:
-        return MLDSA44_PUB_SIZE;
-    }
-    return 0;
+    const SchemeInfo* info = Find(scheme);
+    return info ? info->pubKeySize : 0;
 }
 
 bool PQSchemeHasCrypto(PQScheme scheme)
 {
-    return scheme == PQScheme::DILITHIUM2;
+    const SchemeInfo* info = Find(scheme);
+    return info && info->hasCrypto;
 }
 
 bool PQKeyPairFromSeed(PQScheme scheme, const Bytes& seed, Bytes& pub, Bytes& priv)

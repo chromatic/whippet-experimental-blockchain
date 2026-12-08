@@ -17,9 +17,6 @@
  */
 static const size_t PQ_COMMIT_SCRIPT_SIZE = 38;
 
-/** The four-byte tag as ASCII: "FLC1" for Falcon-512, "DIL2" for Dilithium2. */
-const char* PQTag(PQScheme scheme);
-
 /** SHA256(public_key || signature). The two parts are hashed as one byte string. */
 uint256 PQCommitment(const std::vector<unsigned char>& pub, const std::vector<unsigned char>& sig);
 

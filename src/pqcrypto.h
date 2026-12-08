@@ -8,6 +8,7 @@
 #include "uint256.h"
 
 #include <stddef.h>
+#include <string>
 #include <vector>
 
 /**
@@ -22,6 +23,22 @@ enum class PQScheme {
     FALCON512,
     DILITHIUM2,
 };
+
+/**
+ * Every scheme the node knows, in a fixed order. Code that must treat all
+ * schemes alike (parsing a tag, naming a scheme in an RPC) loops over this
+ * instead of listing them, so a new scheme is one new row in pqcrypto.cpp.
+ */
+const std::vector<PQScheme>& PQAllSchemes();
+
+/** The RPC spelling: "falcon512" or "dilithium2". Empty for a value that is not a scheme. */
+const char* PQSchemeName(PQScheme scheme);
+
+/** The inverse of PQSchemeName. False, with scheme untouched, for an unknown name. */
+bool PQSchemeFromName(const std::string& name, PQScheme& scheme);
+
+/** The four-byte tag as ASCII: "FLC1" for Falcon-512, "DIL2" for Dilithium2. Empty for a value that is not a scheme. */
+const char* PQTag(PQScheme scheme);
 
 /** Public key size in bytes. */
 size_t PQPubKeySize(PQScheme scheme);

@@ -64,12 +64,6 @@ BOOST_AUTO_TEST_CASE(commitment_depends_on_split_point_only_through_content)
     BOOST_CHECK(PQCommitment(B("0102"), B("03")) != PQCommitment(B("0103"), B("02")));
 }
 
-BOOST_AUTO_TEST_CASE(tags)
-{
-    BOOST_CHECK_EQUAL(std::string(PQTag(PQScheme::FALCON512)), "FLC1");
-    BOOST_CHECK_EQUAL(std::string(PQTag(PQScheme::DILITHIUM2)), "DIL2");
-}
-
 BOOST_AUTO_TEST_CASE(script_bytes_falcon)
 {
     CScript s = PQCommitmentScript(PQScheme::FALCON512, Commit());

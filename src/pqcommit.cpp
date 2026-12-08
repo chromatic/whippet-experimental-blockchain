@@ -14,26 +14,7 @@ const unsigned char OP_RETURN_BYTE = 0x6a;
 const unsigned char PUSH_36_BYTE = 0x24;
 const size_t TAG_SIZE = 4;
 
-struct TagEntry {
-    PQScheme scheme;
-    const char* tag;
-};
-
-const TagEntry TAGS[] = {
-    {PQScheme::FALCON512, "FLC1"},
-    {PQScheme::DILITHIUM2, "DIL2"},
-};
-
 } // namespace
-
-const char* PQTag(PQScheme scheme)
-{
-    for (size_t i = 0; i < sizeof(TAGS) / sizeof(TAGS[0]); i++) {
-        if (TAGS[i].scheme == scheme)
-            return TAGS[i].tag;
-    }
-    return "";
-}
 
 uint256 PQCommitment(const std::vector<unsigned char>& pub, const std::vector<unsigned char>& sig)
 {
@@ -68,9 +49,10 @@ bool PQParseCommitmentScript(const CScript& script, PQScheme& scheme, uint256& c
     unsigned char tag[TAG_SIZE];
     for (size_t i = 0; i < TAG_SIZE; i++)
         tag[i] = script[2 + i];
-    for (size_t i = 0; i < sizeof(TAGS) / sizeof(TAGS[0]); i++) {
-        if (memcmp(tag, TAGS[i].tag, TAG_SIZE) == 0) {
-            scheme = TAGS[i].scheme;
+    const std::vector<PQScheme>& all = PQAllSchemes();
+    for (size_t i = 0; i < all.size(); i++) {
+        if (memcmp(tag, PQTag(all[i]), TAG_SIZE) == 0) {
+            scheme = all[i];
             for (size_t j = 0; j < 32; j++)
                 commitment.begin()[j] = script[2 + TAG_SIZE + j];
             return true;
