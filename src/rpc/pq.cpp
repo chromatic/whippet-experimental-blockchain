@@ -290,7 +290,8 @@ UniValue createpqcarrier(const JSONRPCRequest& request)
 
     const size_t parts = PQCarrierPartCount(payload);
     // Divide instead of multiplying, because parts * value can pass the range of an int64.
-    // value is at least PQ_MIN_CARRIER_VALUE here, so the divisor is never zero.
+    // value is at least PQ_MIN_CARRIER_VALUE here, so the divisor is never zero. The first test
+    // also keeps the subtraction from underflowing for a decoded output with a huge negative value.
     if (tx.vout[0].nValue < nHardDustLimit || (CAmount)parts > (tx.vout[0].nValue - nHardDustLimit) / value)
         throw JSONRPCError(RPC_INVALID_PARAMETER,
             strprintf("The first output (%s) is too small to pay for %u carriers of %s and stay above dust",
