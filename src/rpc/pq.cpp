@@ -186,7 +186,7 @@ UniValue signpq(const JSONRPCRequest& request)
     if (request.fHelp || request.params.size() != 3)
         throw runtime_error(
             "signpq \"scheme\" \"privkeyhex\" \"message32hex\"\n"
-            "\nSign a 32-byte message with a post-quantum private key (FIPS 204 pure signing, empty context).\n"
+            "\nSign a 32-byte message with a post-quantum private key (FIPS 204 pure signing, context \"dogecoin-pqc-commitment-v1\").\n"
             "\nArguments:\n"
             "1. \"scheme\"        (string, required) \"dilithium2\". \"falcon512\" is refused: the node has no Falcon library.\n"
             "2. \"privkeyhex\"    (string, required) the private key\n"
