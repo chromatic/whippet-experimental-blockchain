@@ -358,6 +358,10 @@ libwhippet_common_a_SOURCES = \
   protocol.cpp \
   scheduler.cpp \
   script/sign.cpp \
+  crypto/falcon512_verify.cpp \
+  crypto/falcon512_verify.h \
+  crypto/shake.cpp \
+  crypto/shake.h \
   pqcrypto.cpp \
   pqcrypto.h \
   pqcommit.cpp \
