@@ -27,6 +27,9 @@ uint256 ParseHashStr(const std::string&, const std::string& strName);
 std::vector<unsigned char> ParseHexUV(const UniValue& v, const std::string& strName);
 
 // core_write.cpp
+/** The six sighash names ("ALL", "NONE|ANYONECANPAY", ...) and their flags. Both leave their output alone on failure. */
+bool ParseSighashName(const std::string& name, int& type);
+bool SighashName(int type, std::string& name);
 std::string FormatScript(const CScript& script);
 std::string EncodeHexTx(const CTransaction& tx, const int serializeFlags = 0);
 void ScriptPubKeyToUniv(const CScript& scriptPubKey, UniValue& out, bool fIncludeHex);

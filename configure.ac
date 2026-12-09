@@ -47,6 +47,9 @@ else
   CXXFLAGS_overridden=no
 fi
 AC_PROG_CXX
+dnl mldsa-native (src/crypto/mldsa) is C.
+AC_PROG_CC
+AM_PROG_CC_C_O
 
 dnl By default, libtool for mingw refuses to link static libs into a dll for
 dnl fear of mixing pic/non-pic objects, and import/export complications. Since

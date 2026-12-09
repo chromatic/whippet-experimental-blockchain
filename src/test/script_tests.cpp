@@ -1443,4 +1443,51 @@ BOOST_AUTO_TEST_CASE(script_FindAndDelete)
     BOOST_CHECK(s == expect);
 }
 
+// The six sighash names, in both directions, and the asm decode that uses them.
+BOOST_AUTO_TEST_CASE(sighash_names)
+{
+    static const struct {
+        const char* name;
+        int type;
+    } names[] = {
+        {"ALL", 0x01},
+        {"NONE", 0x02},
+        {"SINGLE", 0x03},
+        {"ALL|ANYONECANPAY", 0x81},
+        {"NONE|ANYONECANPAY", 0x82},
+        {"SINGLE|ANYONECANPAY", 0x83},
+    };
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        int type = -1;
+        BOOST_CHECK_MESSAGE(ParseSighashName(names[i].name, type), names[i].name);
+        BOOST_CHECK_EQUAL(type, names[i].type);
+
+        std::string name;
+        BOOST_CHECK_MESSAGE(SighashName(names[i].type, name), names[i].type);
+        BOOST_CHECK_EQUAL(name, names[i].name);
+
+        // A strict signature that ends in this hash type is shown with its name.
+        std::vector<unsigned char> sig = ParseHex("3006020101020101");
+        sig.push_back((unsigned char)names[i].type);
+        BOOST_CHECK_EQUAL(ScriptToAsmStr(CScript() << sig, true), std::string("3006020101020101[") + names[i].name + "]");
+    }
+
+    // Anything else is refused, and the output is left as it was.
+    const char* badNames[] = {"", "all", "ALL|", "|ANYONECANPAY", "ANYONECANPAY", " ALL", "ALL ", "ALL|ANYONECANPAY|ALL", "ALL|anyonecanpay", "FORKID"};
+    for (size_t i = 0; i < sizeof(badNames) / sizeof(badNames[0]); i++) {
+        int type = 1234;
+        BOOST_CHECK_MESSAGE(!ParseSighashName(badNames[i], type), "'" << badNames[i] << "' parsed");
+        BOOST_CHECK_EQUAL(type, 1234);
+    }
+    const int badTypes[] = {0x00, 0x04, 0x80, 0x84, 0x100, 0x101, -1};
+    for (size_t i = 0; i < sizeof(badTypes) / sizeof(badTypes[0]); i++) {
+        std::string name = "unchanged";
+        BOOST_CHECK_MESSAGE(!SighashName(badTypes[i], name), "type " << badTypes[i] << " named");
+        BOOST_CHECK_EQUAL(name, "unchanged");
+    }
+    // An undefined hash type byte is left as hex.
+    std::vector<unsigned char> undefinedType = ParseHex("300602010102010100");
+    BOOST_CHECK_EQUAL(ScriptToAsmStr(CScript() << undefinedType, true), "300602010102010100");
+}
+
 BOOST_AUTO_TEST_SUITE_END()

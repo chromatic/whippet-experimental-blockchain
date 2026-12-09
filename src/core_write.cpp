@@ -53,15 +53,41 @@ std::string FormatScript(const CScript& script)
     return ret.substr(0, ret.size() - 1);
 }
 
-const std::map<unsigned char, std::string> mapSigHashTypes =
-    boost::assign::map_list_of
-    (static_cast<unsigned char>(SIGHASH_ALL), std::string("ALL"))
-    (static_cast<unsigned char>(SIGHASH_ALL|SIGHASH_ANYONECANPAY), std::string("ALL|ANYONECANPAY"))
-    (static_cast<unsigned char>(SIGHASH_NONE), std::string("NONE"))
-    (static_cast<unsigned char>(SIGHASH_NONE|SIGHASH_ANYONECANPAY), std::string("NONE|ANYONECANPAY"))
-    (static_cast<unsigned char>(SIGHASH_SINGLE), std::string("SINGLE"))
-    (static_cast<unsigned char>(SIGHASH_SINGLE|SIGHASH_ANYONECANPAY), std::string("SINGLE|ANYONECANPAY"))
-    ;
+namespace {
+const struct {
+    const char* name;
+    int type;
+} SIGHASH_NAMES[] = {
+    {"ALL", SIGHASH_ALL},
+    {"NONE", SIGHASH_NONE},
+    {"SINGLE", SIGHASH_SINGLE},
+    {"ALL|ANYONECANPAY", SIGHASH_ALL | SIGHASH_ANYONECANPAY},
+    {"NONE|ANYONECANPAY", SIGHASH_NONE | SIGHASH_ANYONECANPAY},
+    {"SINGLE|ANYONECANPAY", SIGHASH_SINGLE | SIGHASH_ANYONECANPAY},
+};
+} // namespace
+
+bool ParseSighashName(const std::string& name, int& type)
+{
+    for (size_t i = 0; i < sizeof(SIGHASH_NAMES) / sizeof(SIGHASH_NAMES[0]); i++) {
+        if (name == SIGHASH_NAMES[i].name) {
+            type = SIGHASH_NAMES[i].type;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool SighashName(int type, std::string& name)
+{
+    for (size_t i = 0; i < sizeof(SIGHASH_NAMES) / sizeof(SIGHASH_NAMES[0]); i++) {
+        if (type == SIGHASH_NAMES[i].type) {
+            name = SIGHASH_NAMES[i].name;
+            return true;
+        }
+    }
+    return false;
+}
 
 /**
  * Create the assembly string representation of a CScript object.
@@ -97,8 +123,9 @@ std::string ScriptToAsmStr(const CScript& script, const bool fAttemptSighashDeco
                     // checks in CheckSignatureEncoding.
                     if (CheckSignatureEncoding(vch, SCRIPT_VERIFY_STRICTENC, NULL)) {
                         const unsigned char chSigHashType = vch.back();
-                        if (mapSigHashTypes.count(chSigHashType)) {
-                            strSigHashDecode = "[" + mapSigHashTypes.find(chSigHashType)->second + "]";
+                        std::string sighashName;
+                        if (SighashName(chSigHashType, sighashName)) {
+                            strSigHashDecode = "[" + sighashName + "]";
                             vch.pop_back(); // remove the sighash type byte. it will be replaced by the decode.
                         }
                     }
