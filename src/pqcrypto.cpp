@@ -33,12 +33,11 @@ struct SchemeInfo {
     const char* tag;  // four ASCII bytes in the commitment and reveal tags
     size_t pubKeySize;
     bool hasCrypto;
-    const char* context; // FIPS 204 context the commitment signature is made under
 };
 
 const SchemeInfo SCHEMES[] = {
-    {PQScheme::FALCON512, "falcon512", "FLC1", FALCON512_PUB_SIZE, false, ""},
-    {PQScheme::DILITHIUM2, "dilithium2", "DIL2", MLDSA44_PUB_SIZE, true, "dogecoin-pqc-commitment-v1"},
+    {PQScheme::FALCON512, "falcon512", "FLC1", FALCON512_PUB_SIZE, false},
+    {PQScheme::DILITHIUM2, "dilithium2", "DIL2", MLDSA44_PUB_SIZE, true},
 };
 
 const SchemeInfo* Find(PQScheme scheme)
@@ -158,18 +157,9 @@ bool PQSign(PQScheme scheme, const Bytes& priv, const Bytes& msg, const Bytes& c
     return true;
 }
 
-Bytes PQCommitmentContext(PQScheme scheme)
-{
-    const SchemeInfo* info = Find(scheme);
-    if (!info)
-        return Bytes();
-    const std::string ctx(info->context);
-    return Bytes(ctx.begin(), ctx.end());
-}
-
 bool PQSign(PQScheme scheme, const Bytes& priv, const uint256& msg32, Bytes& sig)
 {
-    return PQSign(scheme, priv, Bytes(msg32.begin(), msg32.end()), PQCommitmentContext(scheme), sig);
+    return PQSign(scheme, priv, Bytes(msg32.begin(), msg32.end()), Bytes(), sig);
 }
 
 bool PQVerify(PQScheme scheme, const Bytes& pub, const Bytes& msg, const Bytes& ctx, const Bytes& sig)
@@ -181,5 +171,5 @@ bool PQVerify(PQScheme scheme, const Bytes& pub, const Bytes& msg, const Bytes& 
 
 bool PQVerify(PQScheme scheme, const Bytes& pub, const uint256& msg32, const Bytes& sig)
 {
-    return PQVerify(scheme, pub, Bytes(msg32.begin(), msg32.end()), PQCommitmentContext(scheme), sig);
+    return PQVerify(scheme, pub, Bytes(msg32.begin(), msg32.end()), Bytes(), sig);
 }

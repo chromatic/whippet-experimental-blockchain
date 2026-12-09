@@ -233,22 +233,4 @@ BOOST_AUTO_TEST_CASE(falcon_has_no_crypto)
     BOOST_CHECK(pub.empty() && priv.empty() && sig.empty());
 }
 
-BOOST_AUTO_TEST_CASE(commitment_context)
-{
-    const std::string name = "dogecoin-pqc-commitment-v1";
-    BOOST_CHECK(PQCommitmentContext(PQScheme::DILITHIUM2) == Bytes(name.begin(), name.end()));
-    BOOST_CHECK(PQCommitmentContext(PQScheme::FALCON512).empty());
-
-    // The 32-byte overloads sign and verify under that context, not the empty one.
-    Signed s = MakeSigned(MSG_A);
-    const Bytes msg(MSG_A.begin(), MSG_A.end());
-    BOOST_CHECK(PQVerify(PQScheme::DILITHIUM2, s.pub, msg, Bytes(name.begin(), name.end()), s.sig));
-    BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, s.pub, msg, Bytes(), s.sig));
-
-    // A signature made with the empty context does not pass the 32-byte overload.
-    Bytes empty_ctx_sig;
-    BOOST_REQUIRE(PQSign(PQScheme::DILITHIUM2, s.priv, msg, Bytes(), empty_ctx_sig));
-    BOOST_CHECK(!PQVerify(PQScheme::DILITHIUM2, s.pub, MSG_A, empty_ctx_sig));
-}
-
 BOOST_AUTO_TEST_SUITE_END()

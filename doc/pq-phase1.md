@@ -74,7 +74,7 @@ Seven RPCs in category `pq`, in `src/rpc/pq.cpp`. `whippet-cli help <name>` has 
 |---|---|
 | `generatepqkeypair` | A Dilithium2 key pair. Refuses `falcon512`. The node stores nothing. |
 | `getpqsighash` | The message to sign: the legacy signature hash of the base transaction. |
-| `signpq` | Signs a 32-byte message (FIPS 204, context `dogecoin-pqc-commitment-v1`). Refuses `falcon512`. |
+| `signpq` | Signs a 32-byte message (FIPS 204, empty context). Refuses `falcon512`. |
 | `verifypq` | Verifies a signature, and optionally a commitment. Refuses `falcon512`. |
 | `createpqcarrier` | TX_C from a base, a key, and a signature. Returns the carrier output indexes. |
 | `createpqreveal` | TX_R from a confirmed or mempool TX_C. Reads the carrier outputs and refuses bad ones. |
@@ -207,7 +207,7 @@ Status: open. We haven't checked a real `DIL2` signature against ML-DSA-44. The 
 
 - Input index is 0 and the hash type is `SIGHASH_ALL`.
 - `spk` is a P2PKH script built from the 33-byte ECDSA key in input 0's scriptSig of the transaction. It isn't the previous output's script as given.
-- The C reference applies no context string: it passes the 32 bytes straight to the liboqs sign and verify calls. Ed's core branch (`copilot/pqc-phase1-interop` at `edtubbs/dogecoin@74dc6b8659`) signs ML-DSA-44 under the context `dogecoin-pqc-commitment-v1`. These two disagree, and we have no Dilithium2 reveal on a public chain to say which one the network uses. `signpq` and `verifypq` follow the core branch. `PQSign` and `PQVerify` with an explicit context argument still take any context, so the other rule is one line to switch to.
+- No context string is applied. The code passes the 32 bytes straight to the liboqs sign and verify calls. That is right for a version 1 carrier, and this code builds only version 1. Ed's BIP text says a version 2 carrier must sign ML-DSA-44 under the context `dogecoin-pqc-commitment-v1`, and the Phase 2 opcode uses a third context, `dogecoin-checksigpq-v1`. The three are not interchangeable. Version 2 is not ported yet (see `docs/superpowers/specs/2026-12-08-pq-carrier-v2-design.md` on the `pq-carrier-v2` branch).
 - TX_BASE is TX_C with the OP_RETURN and all canonical carrier outputs removed, and the total carrier value added back to the first output (`pqc_carrier.c:612-614`, BIP line 148). The carrier cost comes out of the first output when TX_C is built.
 
 ### 3. Is `part_index` zero-based or one-based?

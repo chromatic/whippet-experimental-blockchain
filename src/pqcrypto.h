@@ -49,14 +49,6 @@ bool PQSchemeHasCrypto(PQScheme scheme);
 /** Longest context string FIPS 204 allows. */
 static const size_t PQ_MAX_CONTEXT_SIZE = 255;
 
-/**
- * The context string the commitment signature is made under. Dilithium2 uses
- * "dogecoin-pqc-commitment-v1", as Ed Tubbs's reference code does, so a reveal
- * made there verifies here. Falcon-512 has no context, so this is empty for it
- * (and for a value that is not a scheme).
- */
-std::vector<unsigned char> PQCommitmentContext(PQScheme scheme);
-
 /** Generate a key pair from the node's strong random source. False if the scheme has no crypto. */
 bool PQGenerateKeyPair(PQScheme scheme, std::vector<unsigned char>& pub, std::vector<unsigned char>& priv);
 
@@ -69,7 +61,7 @@ bool PQKeyPairFromSeed(PQScheme scheme, const std::vector<unsigned char>& seed, 
  */
 bool PQSign(PQScheme scheme, const std::vector<unsigned char>& priv, const std::vector<unsigned char>& msg, const std::vector<unsigned char>& ctx, std::vector<unsigned char>& sig);
 
-/** Sign a 32-byte message under PQCommitmentContext(scheme). */
+/** Sign a 32-byte message with the empty context. */
 bool PQSign(PQScheme scheme, const std::vector<unsigned char>& priv, const uint256& msg32, std::vector<unsigned char>& sig);
 
 /**
@@ -78,7 +70,7 @@ bool PQSign(PQScheme scheme, const std::vector<unsigned char>& priv, const uint2
  */
 bool PQVerify(PQScheme scheme, const std::vector<unsigned char>& pub, const std::vector<unsigned char>& msg, const std::vector<unsigned char>& ctx, const std::vector<unsigned char>& sig);
 
-/** Verify a signature over a 32-byte message under PQCommitmentContext(scheme). */
+/** Verify a signature over a 32-byte message with the empty context. */
 bool PQVerify(PQScheme scheme, const std::vector<unsigned char>& pub, const uint256& msg32, const std::vector<unsigned char>& sig);
 
 #endif // BITCOIN_PQCRYPTO_H
