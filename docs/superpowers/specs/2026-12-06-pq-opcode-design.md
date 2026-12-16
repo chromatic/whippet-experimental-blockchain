@@ -1,12 +1,12 @@
 # Post-quantum signatures on Whippet, in three phases
 
-Status: draft for review. Nothing here is built.
-Date: 2026-12-06. Revised 2026-12-07 (mainnet target, library choice, ML-DSA-44 only).
+Status: draft for review. Phase 1 is built and in review (#10, #13). Phase 2 is not built in our tree.
+Date: 2026-12-06. Revised 2026-12-07 (mainnet target, library choice, ML-DSA-44 only). Revised 2026-12-16 (algorithm list from dogecoin/dips #12, an address format, no SegWit, the measurement that comes first).
 Base: the `v1.4.0` tag (worktree `~/dev/whippet-v1.4.0`), which carries the consensus rules mainnet runs. `fix/lwma-weights` is not a valid base for anything that must run on mainnet. It includes `64fd9ac39`, which changes the LWMA weights at the easing fork (height 600000). That's my call, not yet confirmed with the chain operators.
 
 ## In short
 
-Whippet can test real consensus-level post-quantum (PQ) signature checking long before Dogecoin can. We'll do it in three phases. Phase 1 puts Ed Tubbs's commitments and carriers into the node. It changes no consensus rules. Phase 2 adds `OP_CHECKSIGPQVERIFY`, ported from xanimo's reference branch, with ML-DSA-44 as the only algorithm live at consensus. Phase 3 adds the rescue rule for old hashed outputs. Phase 2 is a soft fork on a live mainnet, so we rehearse it on testnet first and then activate on mainnet. We haven't picked activation heights for phases 2 and 3.
+Whippet can test real consensus-level post-quantum (PQ) signature checking long before Dogecoin can. We'll do it in three phases. Phase 1 puts Ed Tubbs's commitments and carriers into the node. It changes no consensus rules. Phase 2 adds `OP_CHECKSIGPQVERIFY`, ported from xanimo's reference branch, with the algorithm list of dogecoin/dips #12 and an address for the output. Phase 3 adds the rescue rule for old hashed outputs. Phase 2 is a soft fork on a live mainnet, so we rehearse it on testnet first and then activate on mainnet. We haven't picked activation heights for phases 2 and 3.
 
 ## Why do this on Whippet?
 
@@ -32,16 +32,18 @@ Timing and heights for phases 2 and 3 are open. We'd choose them after phase 1 s
 
 1. (Phase 1) Build, relay, mine, and parse Ed's commitments and carriers on Whippet regtest and testnet, with no consensus change. The codec covers Falcon-512 and Dilithium2. Only ML-DSA-44 has signing and verifying in the node, because Falcon has no library we trust yet (see "Where the crypto comes from").
 2. (Phase 2) A working `OP_CHECKSIGPQVERIFY` on regtest and testnet, enforced from a configured height, then activated on mainnet after the testnet rehearsal.
-3. (Phase 2) ML-DSA-44 live at consensus. It's the only algorithm with a defined meaning at activation.
+3. (Phase 2) The same algorithm bytes and context string as dogecoin/dips #12, so that one wallet format works on both chains. ML-DSA-44, ML-DSA-87, and SLH-DSA-SHA2-128s are live at activation.
 4. (Phase 2) PQ outputs bound by 256 bits, not the 160-bit hash of P2SH.
-5. (Phase 2) Falcon-512 and SLH-DSA-SHA2-128s treated as unknown algorithms at activation. Their bytes pass at consensus and policy refuses to create them. Turning either on later is a flag and a height, with no change to the opcode or to existing outputs.
+5. (Phase 2) Falcon-512 and every unassigned byte treated as unknown at activation. Their spends pass at consensus and policy refuses to create them. Defining one later is a soft fork, with no change to the opcode or to existing outputs.
 6. (Phase 2) Measured worst-case block validation time at 6-second spacing, so we choose the sigop weights from data.
 7. A written list of every place our port differs from the reference branch, so the findings can go back to the #4123 thread.
+8. (Phase 2) An address format for a PQ output. An output nobody can send to protects nothing.
 
 ## Non-goals
 
 - Mainnet activation of phase 2 or phase 3 before a testnet rehearsal. Mainnet is the target, and heights come after testnet.
-- Falcon-512 or SLH-DSA at consensus in the first activation. Neither has a library we'd pin today.
+- Falcon-512 at consensus in the first activation, because FIPS 206 isn't final.
+- A dependency on SegWit or MWEB. See "What we give up without SegWit".
 - Vendoring PQClean. It's retired.
 - A witness-program (segwit-style) path. Segwit is disabled on Whippet mainnet and testnet (`nTimeout = 0` in `chainparams.cpp`). It's enabled only on regtest. Turning it on is a separate consensus change.
 - Making Ed's carrier commitments feed the phase 2 opcode. They commit to different things (see Constraints). They can coexist on chain.
@@ -51,6 +53,8 @@ Timing and heights for phases 2 and 3 are open. We'd choose them after phase 1 s
 ## Approaches we considered
 
 **A. Port `pqc-opcode-bip341` for phase 2 (picked).** About 600 lines of consensus plumbing, plus ML-DSA-44 code from a maintained library (not the reference's vendored PQClean), known-answer vectors, and tests. The digest is a BIP341-style tagged hash that commits to every spent amount and script. It fixes the `SIGHASH_SINGLE` divergence found on the BIP143 branch. The reference already keeps Falcon behind its own flag and lets unknown algorithms pass, so the door stays open for Falcon and SLH-DSA.
+
+**Why not a new SegWit witness version?** dogecoin/dogecoin discussion #4139 proposes one. It gets a real address format and SegWit's discount on signatures. It needs SegWit first. Its witness is exactly a signature, a key, and an algorithm byte, which rules out multisig, timelocks, and swaps. We keep the opcode inside ordinary script and take only the idea of an address.
 
 **B. Port `pqc-checksigpq`, which adds rescue to the opcode.** It brings a claim index, `pqrescue.cpp`, a claim-depth parameter, and about 285 lines of `validation.cpp` changes. It tests the migration story. It also adds a second feature with open parameters (depth, fee cap, lookup cost) and roughly doubles the review surface. We hold it for phase 3.
 
@@ -65,7 +69,7 @@ The reference vendors PQClean. PQClean is retired. Its maintainers announced on 
 The options:
 
 1. **Vendor PQClean as the reference does.** Same code, so the known-answer vectors carry over. It's frozen, with no security fixes.
-2. **Vendor `mldsa-native` for ML-DSA, and leave Falcon and SLH-DSA out for now (picked).**
+2. **Vendor `mldsa-native` for ML-DSA (picked).** Falcon stays out. SLH-DSA needs its own verifier, which is still to be chosen.
 3. **Link liboqs.** Maintained, but a broad library and far more code than a consensus path should include.
 
 What a Haiku-subagent web check found on 2026-12-07 (not re-verified by us):
@@ -74,7 +78,7 @@ What a Haiku-subagent web check found on 2026-12-07 (not re-verified by us):
 - **`slhdsa-c`** (`pq-code-package`): not ready. The README says "WE DO NOT CURRENTLY RECOMMEND RELYING ON THIS LIBRARY IN A PRODUCTION ENVIRONMENT". It has no tags or releases. The licence wording is inconsistent. `slh_verify` returns 1 on success and 0 on failure, the reverse of the usual C convention, which is a bug risk in consensus code. The CBMC proofs are partial. Its ACVP tests pass.
 - **Falcon:** FIPS 206 is still a draft, with the final standard expected in late 2026 or early 2027. Pornin's `c-fn-dsa` is a candidate. We haven't evaluated it.
 
-Falcon and SLH-DSA return when a library clears the same checks. Because an unknown algorithm byte passes at consensus, a later soft fork can turn either on without changing the opcode.
+Falcon and SLH-DSA need a verifier that clears the same checks. Because an unknown algorithm byte passes at consensus, a later soft fork can turn either on without changing the opcode.
 
 ## Phase 1: Ed's commitments and carriers, in the node
 
@@ -119,12 +123,15 @@ The top of the stack is a 33-byte commitment: one algorithm byte, then the SHA25
 | Algorithm | Byte | Public key | Signature (plus hash type) | Pushes (key + sig) | At first activation |
 |---|---|---|---|---|---|
 | Falcon-512 | 0x01 | 897 | 666 + 1 | 2 + 2 | unknown (passes) |
-| SLH-DSA-SHA2-128s | 0x02 | 32 | 7856 + 1 | 1 + 16 | unknown (passes) |
+| SLH-DSA-SHA2-128s | 0x02 | 32 | 7856 + 1 | 1 + 16 | enforced |
 | ML-DSA-44 | 0x03 | 1312 | 2420 + 1 | 3 + 5 | enforced |
+| ML-DSA-87 | 0x05 | 2592 | 4627 + 1 | 5 + 9 | enforced |
+
+Byte 0x04 is not assigned in dips #12. xanimo's Whippet branch uses it for SHRINCS on regtest.
 
 We don't raise the 520-byte `MAX_SCRIPT_ELEMENT_SIZE`. The interpreter checks each push for its exact expected size, so the bytes can't be redistributed. The hash type is the last byte of the signature.
 
-An unknown algorithm byte passes at consensus, so a later soft fork can give it a meaning. The reference gates Falcon behind `CHECKSIGPQ_FALCON` and enforces SLH-DSA. We differ: we add a matching gate for SLH-DSA (a fourth flag, which is my call), so at first activation Falcon and SLH-DSA both count as unknown. Policy must refuse to create outputs that use them, because anyone can spend such an output. A commitment of the wrong length also passes. An empty commitment fails.
+An unknown algorithm byte passes at consensus, so a later soft fork can give it a meaning. The reference gates Falcon behind `CHECKSIGPQ_FALCON`. Policy must refuse to create outputs that use an unknown byte, because anyone can spend such an output. A commitment of the wrong length also passes. An empty commitment fails.
 
 ### Digest
 
@@ -136,9 +143,9 @@ Signatures are made under the context string `dogecoin-checksigpq-v1` (the FIPS 
 
 ### Sigop weights
 
-The reference weights are 20 for SLH-DSA, 3 for ML-DSA, and 1 for Falcon. The weight comes from the commitment push just before the opcode. It feeds `GetSigOpCount(fAccurate, fCountPQ)` and the legacy-times-four block cost. Only ML-DSA is enforced at first activation, so its weight is the one we must choose. We keep the table for the algorithms that follow.
+The reference weights are 20 for SLH-DSA, 3 for ML-DSA, and 1 for Falcon. The weight comes from the commitment push just before the opcode. It feeds `GetSigOpCount(fAccurate, fCountPQ)` and the legacy-times-four block cost. dips #12 gives ML-DSA-87 a weight of 8. All the enforced weights are ours to confirm by measurement.
 
-Whippet's `MAX_BLOCK_SIGOPS_COST` is 80,000, which allows 20,000 weighted sigops. The standard-transaction limit is a fifth of that. At weight 3, a block full of ML-DSA checks holds about 6,600 verifies. We have no ML-DSA verify time for Whippet hardware. The weights are a Whippet parameter. We measure a block of maximum ML-DSA-44 checks before we choose. The SLH-DSA figure from the reference authors (about 0.5 to 0.7 ms each, weight 20) matters only when SLH-DSA is turned on later.
+Whippet's `MAX_BLOCK_SIGOPS_COST` is 80,000, which allows 20,000 weighted sigops. The standard-transaction limit is a fifth of that. At weight 3, a block full of ML-DSA checks holds about 6,600 verifies. We have no ML-DSA verify time for Whippet hardware. The weights are a Whippet parameter. We measure a block of maximum ML-DSA-44 checks before we choose. The reference authors put SLH-DSA at about 0.5 to 0.7 ms each, weight 20.
 
 ### Activation
 
@@ -163,11 +170,31 @@ What the bare form needs:
 1. **A standard template, `TX_PQ`.** `Solver` recognises `<33-byte commitment> OP_CHECKSIGPQVERIFY <n drops> OP_1` for a known algorithm byte, where `n` is the item count for that algorithm. `GetScriptForPQ` builds this script already. `IsStandard` accepts it only from the activation height. It adds 31 to 33 bytes to an output, against 23 for P2SH.
 2. **Sigops charged at spend, not at creation.** The reference counts bare scripts in both places, which the thread flags. Creating an output verifies nothing, so charging for it would let a block of outputs use up the sigop budget. We pass `fCountPQ = false` for output scripts in `GetLegacySigOpCount`. We add a spend-time count over each input's previous output in `GetTransactionSigOpCost`, which today counts only P2SH redeem scripts and witness programs.
 3. **No creation before activation.** Until the flag is on, `OP_CHECKSIGPQVERIFY` is a NOP, so the script is `<commitment> NOP drops OP_1`. Anyone can spend it. The P2SH form had the same flaw. Policy and wallets must refuse to create these outputs early, because consensus can't stop it.
-4. **No address format yet.** Dogecoin has no address for a bare script. The phase 2 RPC takes the commitment as hex.
+4. **An address format.** See the next section.
 
 The P2SH-wrapped form stays valid under consensus, because the opcode works inside any script. It becomes nonstandard. Phase 3's rescue rule must not treat it as a PQ output, because its binding is still 160 bits. "Is this a PQ output the opcode accepts?" therefore means the bare `TX_PQ` form only.
 
 The reference policy exemption (`IsPQSpend`) allows an 8,100-byte scriptSig for a single check. A two-signature script (9,596 bytes) is rejected by default policy. An ML-DSA-44 spend (1,312 + 2,421 bytes plus push overhead) is over the stock 1,650-byte limit at `policy.cpp:94` and under 8,100. We adopt the exemption for `TX_PQ` spends (my call, to confirm). Mainnet policy for Falcon-sized carrier reveals stays at 1,650, and the mainnet Falcon reveals of 1,583 and 1,588 bytes already pass it.
+
+### The address
+
+An address encodes the 33-byte commitment (algorithm byte, then the SHA256 of the public key). The sending wallet builds the bare script from it. No SegWit is involved, so it must not look like a witness address.
+
+- The encoding is open. It can be a new Base58Check version byte or a Bech32m string with its own prefix.
+- A wallet must refuse to send to one before activation, because anyone can spend the output until then.
+- A wallet must refuse an algorithm byte it doesn't know, for the same reason.
+
+### What we give up without SegWit
+
+SegWit counts signatures at a quarter of their size. Without it a PQ signature pays full size and sits in the scriptSig, inside the txid. A soft fork can't add a discount any other way. We accept that for the first version, on one condition: the measurement below has to show that full-size spends are workable at 6-second blocks. If they aren't, SegWit moves ahead of the opcode. A later witness form can reuse the same algorithm bytes and context string.
+
+### Measure first
+
+Before porting anything, measure xanimo's Whippet branch (`pq/checksigpq-inhouse-1.5.0`) on regtest: the size of each spend, how many fit in a block, and how long a node takes to connect a block full of them with an empty signature cache. The branch has no ML-DSA-87.
+
+### The envelope is separate
+
+An envelope is a P2SH script that records a commitment to backup PQ keys and spends with ECDSA until a later rule asks for a proof. It gives ordinary coins a way out without moving them today. It sits beside the opcode and doesn't gate it. It needs a version tag from the start, so that a later rule matches only the scripts that opted in. It gets its own design note.
 
 ### RPC and init
 
@@ -207,7 +234,7 @@ We didn't read the reference `validation.cpp`, `policy.cpp`, `miner.cpp`, `init.
 5. Measure worst-case block validation time (a block of maximum ML-DSA-44 checks) on Whippet hardware, then choose the ML-DSA sigop weight.
 6. Check the licences of the vendored files, including the `mldsa-native` LICENSE text.
 7. Write the tests. Port `checksigpq_tests.cpp`, the three functional scripts, and the known-answer vectors, replacing PQClean vectors with ACVP and Wycheproof ML-DSA-44 vectors. Add Whippet cases for activation at a height, a reorg across activation, Falcon and SLH-DSA passing as unknown but refused by policy, and rejection of non-canonical ML-DSA encodings (signature hints, wrong lengths).
-8. Add the SLH-DSA flag (a fourth flag) and confirm four free bits.
+8. Choose the SLH-DSA verifier.
 9. Run the testnet rehearsal, including an old-node build that stays on the chain, before picking a mainnet height.
 
 ## Decisions so far
@@ -218,9 +245,11 @@ Decided:
 - Phase 1 is C++ in the node.
 - The #4123 opcode shape is the base for phase 2.
 - Falcon waits, but the door stays open.
+- Phase 2 needs neither SegWit nor MWEB, unless the measurement says otherwise (2026-12-16).
+- Algorithm bytes and context string follow dips #12. Phase 2 gets an address format (2026-12-16).
 - Phase 2 fixes the 80-bit weakness.
 - Mainnet is the target for phase 2, with a testnet rehearsal first (2026-12-07).
-- Crypto comes from `mldsa-native` for ML-DSA-44 only. Falcon and SLH-DSA are out of the first activation, and no PQClean (2026-12-07).
+- ML-DSA comes from `mldsa-native`, which also has ML-DSA-87. No PQClean (2026-12-07). Falcon is out of the first activation. Which SLH-DSA verifier to use is open: `slhdsa-c` says not to rely on it, and dips #12 proposes an unaudited one written for the tree.
 
 Proposed (open to change):
 
@@ -229,5 +258,4 @@ Proposed (open to change):
 - Raccoon-G stays out of phase 1.
 - A new branch from the `v1.4.0` tag in a new worktree, not from `fix/lwma-weights` or `1.5.0-dev`. The `v1.4.0..1.5.0-dev` range is 15 commits we haven't audited.
 - Flag bits chosen by inspection, not copied from the reference.
-- A matching SLH-DSA gate, so SLH-DSA counts as unknown at first activation.
 - The reference's 8,100-byte scriptSig exemption for `TX_PQ` spends.
