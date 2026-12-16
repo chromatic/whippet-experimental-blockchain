@@ -6,6 +6,7 @@
 
 #include "data/pq_mainnet_reveals.json.h"
 #include "data/pq_interop_vectors.h"
+#include "data/pq_mainnet_v2.h"
 
 #include "hash.h"
 #include "key.h"
@@ -689,7 +690,8 @@ BOOST_AUTO_TEST_CASE(v2_ed_mldsa_vector)
 }
 
 // Ed's core test pqc_carrier_v2_accepts_minimal_small_pushes_and_padding: a part that carries one byte more than
-// full_len (pk_len 1, full_len 2, three one-byte chunks). The BIP says to truncate such padding.
+// full_len (pk_len 1, full_len 2, three one-byte chunks). Ed confirmed on libdogecoin PR 466 that padding and other
+// splits are invalid, and 2dd736e makes his verifier reject them as ours does.
 BOOST_AUTO_TEST_CASE(v2_ed_padded_part)
 {
     const std::string t = "FLC1FULL";
@@ -1282,6 +1284,52 @@ BOOST_AUTO_TEST_CASE(v2_ed_signed_transaction_pair)
     BOOST_CHECK(PQVerify(payload.scheme, payload.pubkey, Bytes(sighash.begin(), sighash.end()), ctx, payload.sig));
     // Under the empty context of carrier v1 the same signature must fail.
     BOOST_CHECK(!PQVerify(payload.scheme, payload.pubkey, sighash, payload.sig));
+}
+
+// Real version-2 pairs from mainnet. The reconstructed TX_BASE must hash to the value in Ed's BIP.
+BOOST_AUTO_TEST_CASE(v2_mainnet_pairs)
+{
+    struct Pair {
+        const char *txc, *txr, *prev, *sighash;
+        PQScheme scheme;
+        unsigned parts;
+    };
+    const Pair pairs[] = {
+        {PQ_MAINNET_V2_FALCON_TXC_HEX, PQ_MAINNET_V2_FALCON_TXR_HEX, PQ_MAINNET_V2_FALCON_PREV_HEX,
+         PQ_MAINNET_V2_FALCON_SIGHASH_HEX, PQScheme::FALCON512, 2},
+        {PQ_MAINNET_V2_MLDSA_TXC_HEX, PQ_MAINNET_V2_MLDSA_TXR_HEX, PQ_MAINNET_V2_MLDSA_PREV_HEX,
+         PQ_MAINNET_V2_MLDSA_SIGHASH_HEX, PQScheme::DILITHIUM2, 3},
+    };
+    for (const Pair& p : pairs) {
+        const CTransaction txc(DecodeTxHex(p.txc)), txr(DecodeTxHex(p.txr)), prevTx(DecodeTxHex(p.prev));
+        BOOST_REQUIRE(prevTx.GetHash() == txc.vin[0].prevout.hash);
+        const CScript previous = prevTx.vout.at(txc.vin[0].prevout.n).scriptPubKey;
+        BOOST_CHECK(PQCheckInput0(txc, previous));
+        for (size_t i = 0; i < txr.vin.size(); i++) {
+            const CTxOut& carrier = txc.vout.at(txr.vin[i].prevout.n);
+            BOOST_CHECK(VerifyScript(txr.vin[i].scriptSig, carrier.scriptPubKey, NULL, SCRIPT_VERIFY_P2SH,
+                                     TransactionSignatureChecker(&txr, i, carrier.nValue)));
+        }
+
+        PQPayload payload;
+        PQCarrierHeader hdr;
+        CMutableTransaction base;
+        CAmount cost = -1;
+        std::string error;
+        BOOST_REQUIRE_MESSAGE(PQVerifyAndReconstructTxBaseV2(txc, txr, payload, hdr, base, cost, error), error);
+        BOOST_CHECK(payload.scheme == p.scheme);
+        BOOST_CHECK_EQUAL(hdr.part_total, p.parts);
+        BOOST_CHECK_EQUAL(hdr.restore_index, 1u);
+
+        const uint256 sighash = SignatureHash(previous, CTransaction(base), 0, SIGHASH_ALL, 0, SIGVERSION_BASE);
+        BOOST_CHECK_EQUAL(HexStr(sighash.begin(), sighash.end()), p.sighash);
+        // The node cannot verify Falcon, so only the ML-DSA signature is checked here.
+        if (p.scheme == PQScheme::DILITHIUM2) {
+            const Bytes msg(sighash.begin(), sighash.end());
+            BOOST_CHECK(PQVerify(p.scheme, payload.pubkey, msg, StrBytes("dogecoin-pqc-commitment-v1"), payload.sig));
+            BOOST_CHECK(!PQVerify(p.scheme, payload.pubkey, sighash, payload.sig));
+        }
+    }
 }
 
 BOOST_AUTO_TEST_CASE(v2_input0_rule)
