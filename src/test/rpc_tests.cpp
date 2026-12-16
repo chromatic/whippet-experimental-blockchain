@@ -790,7 +790,10 @@ BOOST_AUTO_TEST_CASE(pq_createpqcarrier_refusals)
 
 BOOST_AUTO_TEST_CASE(pq_createpqcarrier_checks_input_zero)
 {
-    PQBytes pub = pqtest::Pattern(1312, 1), sig = pqtest::Pattern(2420, 2);
+    PQBytes pub, priv, sig;
+    BOOST_REQUIRE(PQKeyPairFromSeed(PQScheme::DILITHIUM2, pqtest::Pattern(32, 9), pub, priv));
+    PQBytes ctx;
+    BOOST_REQUIRE(PQContextForCarrierVersion(2, ctx));
     CMutableTransaction base = PQBaseTx(0x55);
 
     // When input 0's previous output is in the UTXO set, the sender key has to be the one it pays to.
@@ -801,7 +804,20 @@ BOOST_AUTO_TEST_CASE(pq_createpqcarrier_checks_input_zero)
     pcoinsTip->ModifyCoins(funding.GetHash())->FromTx(CTransaction(funding), 1);
     base.vin[0].prevout = COutPoint(funding.GetHash(), 0);
 
+    const uint256 msg = SignatureHash(funding.vout[0].scriptPubKey, CTransaction(base), 0, SIGHASH_ALL, 0, SIGVERSION_BASE);
+    BOOST_REQUIRE(PQSign(PQScheme::DILITHIUM2, priv, PQBytes(msg.begin(), msg.end()), ctx, sig));
     BOOST_CHECK_NO_THROW(CallRPC(PQCarrierCmd(base, "dilithium2", pub, sig)));
+
+    // Once input 0's output is known, the node can tell that a DIL2 signature does not fit this base.
+    PQBytes wrong = sig;
+    wrong[100] ^= 1;
+    BOOST_CHECK(PQThrowsWith(PQCarrierCmd(base, "dilithium2", pub, wrong), "does not verify"));
+    // A signature under the version 1 (empty) context would not verify in a version 2 reveal either.
+    PQBytes emptyContext;
+    BOOST_REQUIRE(PQSign(PQScheme::DILITHIUM2, priv, msg, emptyContext));
+    BOOST_CHECK(PQThrowsWith(PQCarrierCmd(base, "dilithium2", pub, emptyContext), "does not verify"));
+    // The node cannot verify Falcon, so it must not refuse it.
+    BOOST_CHECK_NO_THROW(CallRPC(PQCarrierCmd(base, "falcon512", pqtest::Pattern(897, 3), pqtest::Pattern(656, 4))));
     PQBytes other = ParseHex(PQ_SENDER);
     other[0] = 0x03; // the same x with the other parity is another key
     BOOST_CHECK(PQThrowsWith(PQCarrierCmd(base, "dilithium2", pub, sig, "1", HexStr(other)), "input 0"));

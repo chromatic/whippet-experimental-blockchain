@@ -281,6 +281,8 @@ UniValue createpqcarrier(const JSONRPCRequest& request)
             "\nInput 0 must be a spend of the sender's P2PKH output with a compressed key and SIGHASH_ALL (Ed's rule).\n"
             "If the output that input 0 spends is known to this node, the key is checked against it here. If not,\n"
             "the check happens when the reveal is built.\n"
+            "For dilithium2, when that output is known, the signature is also checked against the message that this\n"
+            "transaction gives (version 2 context). A signature made over another base is refused.\n"
             "\nArguments:\n"
             "1. \"txhex\"            (string, required) the base transaction that the PQ signature was made over\n"
             "2. \"scheme\"           (string, required) \"falcon512\" or \"dilithium2\"\n"
@@ -312,15 +314,25 @@ UniValue createpqcarrier(const JSONRPCRequest& request)
             throw JSONRPCError(RPC_INVALID_PARAMETER, "The transaction already has an OP_RETURN output, and only one is standard");
     }
 
-    // If input 0's previous output is known, the key has to be the one it pays to.
+    // If input 0's previous output is known, the key has to be the one it pays to. The PQ signature has to verify
+    // over this transaction too, or the carriers would lock coins behind a reveal that can never verify.
     {
         LOCK2(cs_main, mempool.cs);
         CCoinsViewMemPool viewMemPool(pcoinsTip, mempool);
         CCoinsViewCache view(&viewMemPool);
         const CCoins* coins = view.AccessCoins(tx.vin[0].prevout.hash);
-        if (coins && coins->IsAvailable(tx.vin[0].prevout.n) &&
-            coins->vout[tx.vin[0].prevout.n].scriptPubKey != GetScriptForDestination(CPubKey(sender).GetID()))
-            throw JSONRPCError(RPC_INVALID_PARAMETER, "senderpubkeyhex is not the key that input 0 of this transaction spends (its output does not pay to that key's P2PKH script)");
+        if (coins && coins->IsAvailable(tx.vin[0].prevout.n)) {
+            const CScript& previous = coins->vout[tx.vin[0].prevout.n].scriptPubKey;
+            if (previous != GetScriptForDestination(CPubKey(sender).GetID()))
+                throw JSONRPCError(RPC_INVALID_PARAMETER, "senderpubkeyhex is not the key that input 0 of this transaction spends (its output does not pay to that key's P2PKH script)");
+            if (PQSchemeHasCrypto(payload.scheme)) {
+                const uint256 msg = SignatureHash(previous, CTransaction(tx), 0, SIGHASH_ALL, 0, SIGVERSION_BASE);
+                Bytes ctx;
+                if (!PQContextForCarrierVersion(2, ctx) ||
+                    !PQVerify(payload.scheme, payload.pubkey, Bytes(msg.begin(), msg.end()), ctx, payload.sig))
+                    throw JSONRPCError(RPC_INVALID_PARAMETER, "The post-quantum signature does not verify over this transaction");
+            }
+        }
     }
 
     const size_t parts = PQCarrierPartCountV2(payload.pubkey.size() + payload.sig.size());
@@ -369,7 +381,7 @@ UniValue createpqreveal(const JSONRPCRequest& request)
             "5. \"sighex\"           (string, required) the signature\n"
             "6. \"address\"          (string, required) where the carrier value, less the fee, is paid\n"
             "7. \"senderpubkeyhex\"  (string, required) the key given to createpqcarrier\n"
-            "8. feeperkb             (numeric, optional) fee rate in WHT per kB. Default: the default miner rate (-blockmintxfee).\n"
+            "8. feeperkb             (numeric, optional) fee rate in WHT per kB. Default: the built-in default of -blockmintxfee, not the value this node was started with.\n"
             "                        A reveal that pays only the lower relay rate relays but is not mined by default miners.\n"
             "                        The fee assumes a 73-byte signature per input, the longest there is, so the final fee\n"
             "                        is a little over the rate.\n"

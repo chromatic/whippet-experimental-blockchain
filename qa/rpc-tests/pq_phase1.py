@@ -148,6 +148,11 @@ class PQPhase1Test(BitcoinTestFramework):
         sig = node0.signpq("dilithium2", key["privkey"], msg)
         assert node0.verifypq("dilithium2", key["pubkey"], msg, sig)
 
+        # A signature over some other base can never verify, so TX_C is refused before any coins are locked.
+        sender = node0.validateaddress(utxo["address"])["pubkey"]
+        assert_raises_jsonrpc(-8, "signature does not verify", node0.createpqcarrier,
+                              self.make_base(utxo), "dilithium2", key["pubkey"], sig, CARRIER, sender)
+
         carrier = self.send_carrier("dilithium2", key["pubkey"], sig, utxo, base)
         assert_equal(carrier["msg"], msg)
         assert_equal(len(carrier["built"]["carrier_vouts"]), 3)
