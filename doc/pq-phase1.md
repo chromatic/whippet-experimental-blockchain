@@ -24,7 +24,7 @@ Two schemes are covered:
 
 This is carrier version 2, Ed's sender-signed layout. Version 1 had a redeem script of five `OP_DROP` and an `OP_TRUE`, which anyone who saw TX_C could spend. The node still reads version 1 reveals, such as the two on mainnet, and builds none.
 
-Ed's updated BIP (libdogecoin PR 466, 2026-12-10) says `DIL2` is ML-DSA-44 (FIPS 204) and that the Dilithium2-named APIs in libdogecoin use it, not the older round-3 scheme. We haven't checked a real `DIL2` reveal from a public chain, so that is his statement and not our measurement. The codec doesn't care. Only `verifypq` does.
+`DIL2` is ML-DSA-44 (FIPS 204), not the older round-3 Dilithium2. Ed's BIP says so. We checked it on 2026-12-16 against two pairs from Dogecoin mainnet (see "Checked against mainnet" below).
 
 ## The flow
 
@@ -99,6 +99,7 @@ Decisions that differ from the plan or from what you might assume:
 - **`createpqcarrier` needs the sender's key,** because each carrier's redeem script contains it. If the output that input 0 spends is known to the node, the key is checked against it. If not, the check happens when the reveal is built. Input 0 must be a compressed-key P2PKH spend signed with `SIGHASH_ALL` (Ed's rule). The node can only check that after TX_C is signed.
 - **Falcon now needs two parts.** A version 2 part holds 1,335 bytes, not 1,560. The two mainnet Falcon payloads (1,549 and 1,554 bytes) are two parts, so a Falcon commitment locks 2 WHT in carriers. Dilithium2 stays at three parts.
 - **`getpqsighash` takes the script code** of the output that input 0 spends. Ed's code builds a P2PKH script from the ECDSA key in input 0's scriptSig, so for a P2PKH input pass its 25-byte scriptPubKey.
+- **`createpqcarrier` checks a `DIL2` signature** when the node knows the output that input 0 spends. A signature made over a different base is refused before any coins are locked. It can't check Falcon. It also skips the check when that output is unknown.
 - **`createpqreveal` refuses** an output that isn't a carrier, one that's spent in the UTXO set, and one that a mempool transaction already spends. Part i is revealed through `vouts[i]`.
 - **`decodepqcarrier` skips inputs** that don't start with a reveal tag, so a reveal that also spends an ordinary input still decodes.
 
@@ -159,8 +160,8 @@ What holds the growth down today is price. Every carrier needs 1 WHT locked unti
 ## Known limits
 
 - **No Falcon crypto.** The node can't generate, sign, or verify Falcon-512. FIPS 206 isn't final. Falcon commitments and carriers still parse, relay, and round trip.
-- **`DIL2` is ML-DSA-44 by Ed's account, not by our check.** His BIP (PR 466) says so. The older code we read in `0.1.5-dev` fell back to the round-3 `Dilithium2` when liboqs lacked ML-DSA-44. We haven't found a real `DIL2` reveal on a public chain to test against.
-- **The zero-based index and the empty chunk rest on Ed's source.** No mainnet carrier has more than one part or an empty chunk. The tests pin both rules. A real multi-part carrier would settle them.
+- **A version 1 carrier can be swept.** Its redeem script needs no signature, so anyone who sees TX_C can spend the carriers first and keep their value. The reveal then fails. This node builds only version 2. It still reads version 1, so don't treat a version 1 carrier as safe to fund.
+- **Version 2 has two-part and three-part proof on mainnet, but no empty chunk.** The empty chunk (`OP_0`) is shown by a version 1 `DIL2` reveal. The version 2 layout follows the same rule by Ed's BIP.
 - **Phase 1 and Phase 2 don't interoperate.** Ed's commitment is `SHA256(pubkey || signature)` and checks after the fact. The Phase 2 opcode commits to `SHA256(pubkey)` and checks at spend time. They can coexist on one chain.
 - **No wallet GUI.** The RPCs are the interface.
 
@@ -200,6 +201,18 @@ What these numbers don't tell you:
 - **The mining times** are CPU luck at a testnet difficulty of about 1e-6. They say nothing about 6-second spacing.
 - **The Falcon runs** used synthetic bytes. Nothing checked a Falcon signature.
 
+### Checked against mainnet
+
+These are Dogecoin mainnet transactions, not Whippet ones. Nothing here broadcast them.
+
+| Pair | Carrier | What we checked (2026-12-16) |
+|---|---|---|
+| Falcon-512, TX_C `9b9eb8d2...84a3` | version 2, two parts | TX_BASE sighash equals the value in Ed's BIP, carrier scripts pass, signature verifies with the verifier from the Falcon branch |
+| ML-DSA-44, TX_C `c885a522...8966` | version 2, three parts | TX_BASE sighash equals the value in Ed's BIP, carrier scripts pass, signature verifies under `dogecoin-pqc-commitment-v1` and fails under the empty context |
+| ML-DSA-44, TX_C `822044a8...c933` | version 1, three parts, one empty chunk | commitment and sighash match, signature verifies under the empty context |
+
+The two version 2 pairs are regression tests (`v2_mainnet_pairs`, data in `src/test/data/pq_mainnet_v2.h`). This branch has no Falcon verifier, so the test checks Falcon's sighash and not its signature. The version 1 `DIL2` pair was checked once with a throwaway script.
+
 ### The public testnet (not run)
 
 Nothing has been broadcast on the public testnet. It needs testnet coins and real peers, so it waits for a person to do it.
@@ -220,7 +233,7 @@ Source: libdogecoin `0.1.5-dev`, files `src/pqc_dilithium.c`, `src/pqc_carrier.c
 
 Either, depending on the liboqs build. `get_dilithium2_alg_name()` (`pqc_dilithium.c:82-90`) asks liboqs for `"ML-DSA-44"` first and falls back to `"Dilithium2"`. A liboqs release that has FIPS 204 gives ML-DSA-44. An older one gives the round-3 Dilithium2, which isn't byte-compatible.
 
-Status: answered by Ed on 2026-12-10, not yet checked on chain. His updated BIP (libdogecoin PR 466) says `DIL2` is ML-DSA-44 (FIPS 204), that the legacy Dilithium2-named APIs use ML-DSA-44, and that a version 2 carrier signs under `dogecoin-pqc-commitment-v1`. We haven't checked a real `DIL2` signature against ML-DSA-44. The BIP's Dilithium2 example is TX_C `822044a8...c933`. We'd need its TX_R from a public explorer.
+Status: settled. Ed's updated BIP (libdogecoin PR 466) says `DIL2` is ML-DSA-44 and that the legacy Dilithium2-named APIs use it. The BIP's version 1 example (TX_C `822044a8...c933`, TX_R `7e36376a...5eaa`) verifies under ML-DSA-44 with the empty context. A version 2 pair verifies under `dogecoin-pqc-commitment-v1`.
 
 ### 2. What is signed?
 
@@ -233,7 +246,7 @@ Status: answered by Ed on 2026-12-10, not yet checked on chain. His updated BIP 
 
 ### 3. Is `part_index` zero-based or one-based?
 
-Zero-based. The builder documents it (`pqc_carrier.c:244`) and the header example on mainnet (`01 00 01 00 ...`) agrees. A multi-part carrier on mainnet would be the proof. We haven't seen one.
+Zero-based. The builder documents it (`pqc_carrier.c:244`). The version 1 `DIL2` reveal on mainnet has three parts numbered 0, 1, and 2.
 
 ### 4. How does a short last part fill the chunk slots?
 
@@ -243,7 +256,7 @@ The header is eight bytes: version `0x01`, `part_index`, `part_total`, a reserve
 
 For Dilithium2 (3,732 bytes in parts of 1,560, 1,560, and 612), the last part is 520 bytes in chunk 0, 92 in chunk 1, and an empty push in chunk 2.
 
-Pushes are minimal: an empty chunk is `OP_0`, up to 75 bytes is a direct push, up to 255 is `PUSHDATA1`, and anything longer is `PUSHDATA2` (`script_push_data`, `pqc_carrier.c:82-110`). Both mainnet reveals confirm the pushes of 8 and 520 bytes. No mainnet carrier has an empty chunk, so the `OP_0` rule comes from Ed's source only.
+Pushes are minimal: an empty chunk is `OP_0`, up to 75 bytes is a direct push, up to 255 is `PUSHDATA1`, and anything longer is `PUSHDATA2` (`script_push_data`, `pqc_carrier.c:82-110`). Both mainnet reveals confirm the pushes of 8 and 520 bytes. The last part of the version 1 `DIL2` reveal on mainnet has an empty third chunk, pushed as `OP_0`.
 
 ### Also noted
 
