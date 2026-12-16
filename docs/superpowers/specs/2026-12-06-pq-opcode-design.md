@@ -45,7 +45,7 @@ Timing and heights for phases 2 and 3 are open. We'd choose them after phase 1 s
 - Falcon-512 at consensus in the first activation, because FIPS 206 isn't final.
 - A dependency on SegWit or MWEB. See "What we give up without SegWit".
 - Vendoring PQClean. It's retired.
-- A witness-program (segwit-style) path. Segwit is disabled on Whippet mainnet and testnet (`nTimeout = 0` in `chainparams.cpp`). It's enabled only on regtest. Turning it on is a separate consensus change.
+- A witness-program (segwit-style) path. Segwit is disabled on every Whippet network, regtest included. `IsWitnessEnabled` returns false, the miner is told not to include witness transactions, and it sets no version bits for BIP9 to count. Turning it on is a separate consensus change that needs its own activation method.
 - Making Ed's carrier commitments feed the phase 2 opcode. They commit to different things (see Constraints). They can coexist on chain.
 - Wallet GUI work. The RPCs needed to build and sign PQ transactions are in scope.
 - Raccoon-G. PR #8's port has open correctness and side-channel reviews. Its 37 KB size would also need 24 pushes.
@@ -161,7 +161,7 @@ The reference wraps the commitment in P2SH. The redeem script is `<commitment> O
 
 The alternatives:
 
-- **P2WSH, with its 32-byte script hash.** Not available. Segwit is disabled on mainnet and testnet. Enabling it is a larger change than the whole opcode.
+- **P2WSH, with its 32-byte script hash.** Not available. Segwit is disabled on every network. Enabling it is a larger change than the whole opcode.
 - **A new 32-byte script-hash type ("P2SH-256").** It would work, but it needs a new template in `Solver`, a new branch in `VerifyScript`, and a new address format. The bare form needs only a template in `Solver`.
 - **Leaving P2SH.** It keeps a weak link under a strong signature.
 
