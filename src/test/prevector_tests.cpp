@@ -7,6 +7,16 @@
 
 #if defined(__GLIBC__)
 #include <malloc.h>
+
+// Bytes the allocator has handed out. glibc 2.33 deprecated mallinfo, whose counters are only an int.
+static long long HeapInUse()
+{
+#if __GLIBC_PREREQ(2, 33)
+    return mallinfo2().uordblks;
+#else
+    return mallinfo().uordblks;
+#endif
+}
 #endif
 
 #include "serialize.h"
@@ -285,12 +295,12 @@ BOOST_AUTO_TEST_CASE(PrevectorMoveAssignFreesOldBuffer)
     // The buffers: 1,000 assignments over a 1,500-byte heap buffer leak about 1.5 MB if the
     // old buffer is dropped, and none if it is freed. Allow 100 KB of allocator slack.
     target = pv(big.begin(), big.end());
-    const int before = mallinfo().uordblks;
+    const long long before = HeapInUse();
     for (int i = 0; i < 1000; i++) {
         pv t(big.begin(), big.end());
         target = std::move(t);
     }
-    const int after = mallinfo().uordblks;
+    const long long after = HeapInUse();
     BOOST_CHECK_MESSAGE(after - before < 100 * 1000, "leaked " << (after - before) << " bytes");
 #endif
 }
