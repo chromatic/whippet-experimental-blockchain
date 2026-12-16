@@ -9,8 +9,8 @@ This page is the guide. The design is in `docs/superpowers/specs/2026-12-06-pq-o
 ## What does it do?
 
 - **A commitment.** TX_C carries a 38-byte OP_RETURN: `6a 24 <tag4> <commitment32>`. The tag is `FLC1` for Falcon-512 or `DIL2` for Dilithium2. The commitment is `SHA256(public_key || signature)`.
-- **A carrier.** TX_C also pays one or more P2SH outputs whose redeem script is five `OP_DROP` and an `OP_TRUE`. Anyone can spend them.
-- **A reveal.** TX_R spends the carrier outputs. Its scriptSigs push the public key and signature as data. Anyone who reads the chain can recover them and check them against the commitment.
+- **A carrier.** TX_C also pays one or more P2SH outputs. The redeem script of each holds the sender's key (the key that signs input 0 of TX_C) and the hashes of that part's data, so only the sender can spend the output.
+- **A reveal.** TX_R spends the carrier outputs. The sender signs every input. The scriptSigs push the public key and signature as data. Anyone who reads the chain can recover them and check them against the commitment.
 - **What gets signed.** The signature is over the legacy signature hash of the base transaction (TX_BASE), which is TX_C without the commitment and carrier outputs.
 
 It doesn't protect anything. The ECDSA input still controls the funds. A PQ signature here is an attestation that the key holder made on chain, not a spend condition. Making an output spendable only by a PQ key is Phase 2 (an opcode, height-gated). Phase 3 is the rescue rule for old outputs.
@@ -22,7 +22,9 @@ Two schemes are covered:
 | Falcon-512 | `FLC1` | 897 bytes | about 650 to 666 bytes | No. The node has no Falcon library. It parses and relays. |
 | Dilithium2 | `DIL2` | 1,312 bytes | 2,420 bytes | Yes, as FIPS 204 ML-DSA-44 (vendored `mldsa-native` v2.1.0). |
 
-Whether Ed's `DIL2` is ML-DSA-44 or the older round-3 Dilithium2 is not settled. See the findings below. The codec doesn't care. Only `verifypq` does.
+This is carrier version 2, Ed's sender-signed layout. Version 1 had a redeem script of five `OP_DROP` and an `OP_TRUE`, which anyone who saw TX_C could spend. The node still reads version 1 reveals, such as the two on mainnet, and builds none.
+
+Ed's updated BIP (libdogecoin PR 466, 2026-12-10) says `DIL2` is ML-DSA-44 (FIPS 204) and that the Dilithium2-named APIs in libdogecoin use it, not the older round-3 scheme. We haven't checked a real `DIL2` reveal from a public chain, so that is his statement and not our measurement. The codec doesn't care. Only `verifypq` does.
 
 ## The flow
 
@@ -37,20 +39,25 @@ whippet-cli createrawtransaction '[{"txid":"<utxo txid>","vout":<n>}]' '{"<your 
 # 2. The 32-byte message to sign. The script is the scriptPubKey of the output you're spending.
 whippet-cli getpqsighash <base hex> 0 <utxo scriptPubKey hex>
 
-# 3. Sign it. For Dilithium2 the node can do it:
+# 3. Sign it. For Dilithium2 the node can do it. The context string follows the carrier version. The default is 2:
 whippet-cli signpq dilithium2 <privkey hex> <message hex>
 #    For Falcon-512, use your own tool and keep the message bytes exactly as printed above.
 
 # 4. TX_C: the base plus the commitment and the carriers. It takes the carrier cost out of the first output.
-whippet-cli createpqcarrier <base hex> falcon512 <pubkey hex> <sig hex> 1
+#    The last argument is the compressed public key of the address that input 0 spends. It goes into every carrier.
+whippet-cli createpqcarrier <base hex> falcon512 <pubkey hex> <sig hex> 1 <sender pubkey hex>
 #    This returns hex, carrier_vouts, and the commitment. Keep all three.
 
 # 5. Sign the inputs (ordinary ECDSA), send, and wait for a confirmation.
 whippet-cli signrawtransaction <TX_C hex>
 whippet-cli sendrawtransaction <signed hex>
 
-# 6. TX_R: reveal the key and signature through the carrier outputs.
-whippet-cli createpqreveal <TX_C txid> '<carrier_vouts>' falcon512 <pubkey hex> <sig hex> <address>
+# 6. TX_R: reveal the key and signature through the carrier outputs. The sender signs each input.
+whippet-cli createpqreveal <TX_C txid> '<carrier_vouts>' falcon512 <pubkey hex> <sig hex> <address> <sender pubkey hex>
+#    This returns an unsigned hex, the hash to sign for each input (sighashes), and the redeem scripts.
+whippet-cli signpqreveal <unsigned hex>
+#    A wallet that holds the sender's key signs it. To sign elsewhere, sign each hash with that key and run
+#    whippet-cli finishpqreveal <unsigned hex> '["<DER signature>", ...]'
 whippet-cli sendrawtransaction <TX_R hex>
 
 # 7. Read it back from the chain and compare with the commitment from step 4.
@@ -61,30 +68,36 @@ A few things trip people up.
 
 - **Use the same base in steps 2 and 4.** If you rebuild it, even with a fresh change address, the message changes and the signature won't verify.
 - **Byte order.** Every 32-byte message and commitment is in raw digest order, the order the signer and the OP_RETURN use. A txid is displayed reversed. The RPCs refuse to guess.
+- **Keep the sender key.** A reveal has to be signed by the key in the carriers. Lose it and the carrier outputs, with the PQ key and signature behind them, can't be revealed.
 - **Wait for TX_C to confirm before step 6.** A reveal can't confirm before TX_C does. `createpqreveal` will read an unconfirmed TX_C from the mempool, but waiting for one confirmation is simpler.
 - **Check the commitment.** `createpqreveal` can't confirm that TX_C's commitment matches the payload, because the UTXO set doesn't hold OP_RETURN outputs. Compare the commitment from step 4 with the one step 7 prints.
 
-`qa/rpc-tests/pq_phase1.py` runs this flow end to end on regtest, for Dilithium2 and for Falcon with synthetic bytes (one part with a 657-byte signature, two parts with 700 bytes).
+`qa/rpc-tests/pq_phase1.py` runs this flow end to end on regtest, for Dilithium2 and for Falcon with synthetic bytes (one part with a 400-byte signature, two parts with 657 bytes).
 
 ## The RPCs
 
-Seven RPCs in category `pq`, in `src/rpc/pq.cpp`. `whippet-cli help <name>` has the arguments.
+Nine RPCs in category `pq`. Eight are in `src/rpc/pq.cpp`. `signpqreveal` is a wallet RPC, in `src/wallet/rpcwallet.cpp`. `whippet-cli help <name>` has the arguments.
 
 | RPC | What it does |
 |---|---|
 | `generatepqkeypair` | A Dilithium2 key pair. Refuses `falcon512`. The node stores nothing. |
 | `getpqsighash` | The message to sign: the legacy signature hash of the base transaction. |
-| `signpq` | Signs a 32-byte message (FIPS 204, empty context). Refuses `falcon512`. |
-| `verifypq` | Verifies a signature, and optionally a commitment. Refuses `falcon512`. |
-| `createpqcarrier` | TX_C from a base, a key, and a signature. Returns the carrier output indexes. |
-| `createpqreveal` | TX_R from a confirmed or mempool TX_C. Reads the carrier outputs and refuses bad ones. |
-| `decodepqcarrier` | The scheme, key, signature, and commitment from a TX_R. Parts are checked strictly. |
+| `signpq` | Signs a 32-byte message (FIPS 204). The context follows `carrierversion`, default 2. Refuses `falcon512`. |
+| `verifypq` | Verifies a signature under the context of a `carrierversion` (default 2), and optionally a commitment. Refuses `falcon512`. |
+| `createpqcarrier` | TX_C from a base, a key, a signature, and the sender's key. Returns the carrier output indexes. |
+| `createpqreveal` | An unsigned TX_R from a confirmed or mempool TX_C, with the hash to sign for each input. Reads the carrier outputs and refuses bad ones. |
+| `finishpqreveal` | Puts the sender's DER signatures into an unsigned TX_R. Each one is checked against its hash. |
+| `signpqreveal` | The wallet signs an unsigned TX_R with the sender's key. It holds no PQ private key. |
+| `decodepqcarrier` | The version, scheme, key, signature, and commitment from a TX_R, and for version 2 the sender key and `restore_index`. Parts are checked strictly. |
 
 Decisions that differ from the plan or from what you might assume:
 
 - **`verifypq` refuses Falcon** rather than checking only the commitment. A true from something called "verify" reads as a valid signature. The node can't check one. `decodepqcarrier` returns the commitment so you can compare it yourself.
 - **`createpqcarrier` takes the carrier cost out of the first output.** Ed's verifiers add it back to recover TX_BASE. Appending outputs without deducting would give a signature that nobody else can verify. The first output must stay above the hard dust limit afterward.
 - **The carrier value is at least 1 WHT.** That's the BIP's stated rule and what both mainnet carriers use. It also funds the reveal many times over.
+- **The context string follows the carrier version.** Version 1 signs under the empty context. Version 2 signs under `dogecoin-pqc-commitment-v1`. A signature made under one fails under the other, and under the Phase 2 opcode's `dogecoin-checksigpq-v1`. `decodepqcarrier` reports the version to pass to `verifypq`.
+- **`createpqcarrier` needs the sender's key,** because each carrier's redeem script contains it. If the output that input 0 spends is known to the node, the key is checked against it. If not, the check happens when the reveal is built. Input 0 must be a compressed-key P2PKH spend signed with `SIGHASH_ALL` (Ed's rule). The node can only check that after TX_C is signed.
+- **Falcon now needs two parts.** A version 2 part holds 1,335 bytes, not 1,560. The two mainnet Falcon payloads (1,549 and 1,554 bytes) are two parts, so a Falcon commitment locks 2 WHT in carriers. Dilithium2 stays at three parts.
 - **`getpqsighash` takes the script code** of the output that input 0 spends. Ed's code builds a P2PKH script from the ECDSA key in input 0's scriptSig, so for a P2PKH input pass its 25-byte scriptPubKey.
 - **`createpqreveal` refuses** an output that isn't a carrier, one that's spent in the UTXO set, and one that a mempool transaction already spends. Part i is revealed through `vouts[i]`.
 - **`decodepqcarrier` skips inputs** that don't start with a reveal tag, so a reveal that also spends an ordinary input still decodes.
@@ -94,14 +107,16 @@ Decisions that differ from the plan or from what you might assume:
 Relay policy needed no change. `src/test/pq_policy_tests.cpp` proves the transactions are standard as the tree stands. It fails if someone tightens the scriptSig limit or the dust check.
 
 - **The commitment output** is 38 bytes. The OP_RETURN relay limit is 83. Only one OP_RETURN per transaction is standard, so one commitment per TX_C.
-- **A reveal scriptSig** is at most 1,594 bytes (a full 1,560-byte part plus pushes). The standard limit is 1,650 and it's exact: 1,650 passes, 1,651 fails with `scriptsig-size`. The two mainnet reveals (1,583 and 1,588 bytes) pass.
-- **Relay inspects the redeem script** (`AreInputsStandard`). Five drops and `OP_TRUE` have no sigops, so a reveal passes.
+- **A version 2 reveal scriptSig** is at most 1,649 bytes: 9 for the tag, 9 for the header, three chunk pushes of 448, a 74-byte signature push, and a 213-byte redeem script push. The standard limit is 1,650 and it's exact: 1,650 passes, 1,651 fails with `scriptsig-size`. A 446-byte chunk would not fit, which is why chunks are at most 445 bytes. A version 1 reveal scriptSig is at most 1,594 bytes. The two mainnet reveals (1,583 and 1,588 bytes) are version 1. They pass.
+- **Relay inspects the redeem script** (`AreInputsStandard`). A version 1 script (five drops and `OP_TRUE`) has no sigops. A version 2 script has one `OP_CHECKSIGVERIFY`, so its sigop count matters. `pq_policy_tests.cpp` checks that version 2 reveals pass `IsStandardTx` and `AreInputsStandard`, that a full part is 1,649 bytes, and that 1,651 fails with `scriptsig-size`. The functional test relays and mines one.
 - **Dust has two thresholds.**
   - The hard limit is 100,000 koinu (0.001 WHT). An output below it makes the transaction non-standard (`dust`).
   - The soft limit is 1,000,000 koinu (0.01 WHT). An output below it is standard but adds the limit to the minimum fee, once per output.
   - The BIP's carrier minimum is 1 DOGE, which is 100 times the soft limit. We use 1 WHT.
 
 ### What a reveal pays
+
+The first table is version 1 reveals, the kind on mainnet. The second is version 2, from the same one-input-per-part test transaction (a 400-byte signature for one part, 657 for two). A version 2 reveal is larger because every input carries a signature and a longer redeem script. `createpqreveal` prices each input with a 73-byte signature, the longest there is, so the fee it pays is a little over the rate you ask for.
 
 There are two fee floors. They differ by a factor of 10.
 
@@ -110,6 +125,12 @@ There are two fee floors. They differ by a factor of 10.
 | Falcon, 1 part (657-byte signature) | 1,675 bytes | 167,500 koinu | 1,675,000 koinu (0.01675 WHT) |
 | Falcon, 2 parts (700-byte signature) | 1,787 bytes | 178,700 koinu | 1,787,000 koinu |
 | Dilithium2, 3 parts | 4,004 bytes | 400,400 koinu | 4,004,000 koinu (0.04004 WHT) |
+
+| Version 2 reveal | Size | Relay minimum (0.001 WHT/kB) | Default miner minimum (0.01 WHT/kB) |
+|---|---|---|---|
+| Falcon, 1 part | 1,698 bytes | 169,800 koinu | 1,698,000 koinu |
+| Falcon, 2 parts | 2,307 bytes | 230,700 koinu | 2,307,000 koinu |
+| Dilithium2, 3 parts | 4,846 bytes | 484,600 koinu | 4,846,000 koinu (0.04846 WHT) |
 
 A reveal that pays only the relay minimum relays but isn't mined by default miners (`-blockmintxfee`). The functional test checks this against a real miner. So `createpqreveal` defaults to the miner rate. That is the built-in default of `-blockmintxfee`, not the value your node was started with. If your miners set a different floor, pass `feeperkb`.
 
@@ -138,7 +159,7 @@ What holds the growth down today is price. Every carrier needs 1 WHT locked unti
 ## Known limits
 
 - **No Falcon crypto.** The node can't generate, sign, or verify Falcon-512. FIPS 206 isn't final. Falcon commitments and carriers still parse, relay, and round trip.
-- **`DIL2` may not be ML-DSA-44.** Ed's code asks liboqs for `ML-DSA-44` first and falls back to the round-3 `Dilithium2`. A reveal made with the older scheme will decode fine and fail `verifypq`. We haven't found a real Dilithium2 reveal on a public chain to test against.
+- **`DIL2` is ML-DSA-44 by Ed's account, not by our check.** His BIP (PR 466) says so. The older code we read in `0.1.5-dev` fell back to the round-3 `Dilithium2` when liboqs lacked ML-DSA-44. We haven't found a real `DIL2` reveal on a public chain to test against.
 - **The zero-based index and the empty chunk rest on Ed's source.** No mainnet carrier has more than one part or an empty chunk. The tests pin both rules. A real multi-part carrier would settle them.
 - **Phase 1 and Phase 2 don't interoperate.** Ed's commitment is `SHA256(pubkey || signature)` and checks after the fact. The Phase 2 opcode commits to `SHA256(pubkey)` and checks at spend time. They can coexist on one chain.
 - **No wallet GUI.** The RPCs are the interface.
@@ -199,7 +220,7 @@ Source: libdogecoin `0.1.5-dev`, files `src/pqc_dilithium.c`, `src/pqc_carrier.c
 
 Either, depending on the liboqs build. `get_dilithium2_alg_name()` (`pqc_dilithium.c:82-90`) asks liboqs for `"ML-DSA-44"` first and falls back to `"Dilithium2"`. A liboqs release that has FIPS 204 gives ML-DSA-44. An older one gives the round-3 Dilithium2, which isn't byte-compatible.
 
-Status: open. We haven't checked a real `DIL2` signature against ML-DSA-44. The BIP's Dilithium2 example is TX_C `822044a8...c933`. We'd need its TX_R from a public explorer.
+Status: answered by Ed on 2026-12-10, not yet checked on chain. His updated BIP (libdogecoin PR 466) says `DIL2` is ML-DSA-44 (FIPS 204), that the legacy Dilithium2-named APIs use ML-DSA-44, and that a version 2 carrier signs under `dogecoin-pqc-commitment-v1`. We haven't checked a real `DIL2` signature against ML-DSA-44. The BIP's Dilithium2 example is TX_C `822044a8...c933`. We'd need its TX_R from a public explorer.
 
 ### 2. What is signed?
 
@@ -207,7 +228,7 @@ Status: open. We haven't checked a real `DIL2` signature against ML-DSA-44. The 
 
 - Input index is 0 and the hash type is `SIGHASH_ALL`.
 - `spk` is a P2PKH script built from the 33-byte ECDSA key in input 0's scriptSig of the transaction. It isn't the previous output's script as given.
-- No context string is applied. The code passes the 32 bytes straight to the liboqs sign and verify calls. That is right for a version 1 carrier, and this code builds only version 1. Ed's BIP text says a version 2 carrier must sign ML-DSA-44 under the context `dogecoin-pqc-commitment-v1`, and the Phase 2 opcode uses a third context, `dogecoin-checksigpq-v1`. The three are not interchangeable. Version 2 is not ported yet (see `docs/superpowers/specs/2026-12-08-pq-carrier-v2-design.md` on the `pq-carrier-v2` branch).
+- No context string is applied. The code passes the 32 bytes straight to the liboqs sign and verify calls. That is right for a version 1 carrier, and this code builds only version 1. Ed's BIP text says a version 2 carrier must sign ML-DSA-44 under the context `dogecoin-pqc-commitment-v1`, and the Phase 2 opcode uses a third context, `dogecoin-checksigpq-v1`. The three are not interchangeable. Our node builds version 2, and the context follows the carrier version (see `docs/superpowers/specs/2026-12-08-pq-carrier-v2-design.md` on the `pq-carrier-v2` branch).
 - TX_BASE is TX_C with the OP_RETURN and all canonical carrier outputs removed, and the total carrier value added back to the first output (`pqc_carrier.c:612-614`, BIP line 148). The carrier cost comes out of the first output when TX_C is built.
 
 ### 3. Is `part_index` zero-based or one-based?

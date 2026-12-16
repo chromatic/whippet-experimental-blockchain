@@ -59,7 +59,7 @@ CMutableTransaction TxC(PQScheme scheme, size_t count, CAmount carrierValue)
     CMutableTransaction tx = BaseTx();
     tx.vout.push_back(CTxOut(0, PQCommitmentScript(scheme, uint256S("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"))));
     for (size_t i = 0; i < count; i++)
-        tx.vout.push_back(CTxOut(carrierValue, PQCarrierOutputScript()));
+        tx.vout.push_back(CTxOut(carrierValue, pqtest::V1OutputScript()));
     return tx;
 }
 
@@ -73,6 +73,44 @@ CMutableTransaction TxR(const uint256& txcHash, const std::vector<CScript>& scri
         tx.vin[i].scriptSig = scriptSigs[i];
     }
     tx.vout.push_back(CTxOut(scriptSigs.size() * CARRIER_VALUE - COIN / 50, P2PKH()));
+    return tx;
+}
+
+
+// Version 2: the sender's key is in every redeem script, and every reveal input carries a signature.
+const char* V2_SENDER = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+
+std::vector<CScript> V2Redeems(const PQPayload& p)
+{
+    const Bytes sender = ParseHex(V2_SENDER);
+    std::vector<CScript> out;
+    for (size_t i = 0; i < PQCarrierPartCountV2(p.pubkey.size() + p.sig.size()); i++) {
+        CScript r;
+        BOOST_REQUIRE(PQCarrierPartRedeemScriptV2(p.scheme, p.pubkey, p.sig, i, 0, sender, r));
+        out.push_back(r);
+    }
+    return out;
+}
+
+std::vector<CScript> V2ScriptSigs(const PQPayload& p)
+{
+    const Bytes sender = ParseHex(V2_SENDER);
+    std::vector<CScript> out;
+    for (size_t i = 0; i < PQCarrierPartCountV2(p.pubkey.size() + p.sig.size()); i++) {
+        CScript ss;
+        BOOST_REQUIRE(PQCarrierPartScriptSigV2(p.scheme, p.pubkey, p.sig, i, 0, sender, PQDummySenderSigV2(), ss));
+        out.push_back(ss);
+    }
+    return out;
+}
+
+CMutableTransaction TxCV2(const PQPayload& p)
+{
+    CMutableTransaction tx = BaseTx();
+    tx.vout.push_back(CTxOut(0, PQCommitmentScript(p.scheme, uint256S("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"))));
+    std::vector<CScript> redeems = V2Redeems(p);
+    for (size_t i = 0; i < redeems.size(); i++)
+        tx.vout.push_back(CTxOut(CARRIER_VALUE, GetScriptForDestination(CScriptID(redeems[i]))));
     return tx;
 }
 
@@ -123,7 +161,7 @@ BOOST_AUTO_TEST_CASE(carrier_tx_c_is_standard)
     }
     // Each carrier output is a standard P2SH output.
     txnouttype type;
-    BOOST_CHECK(IsStandard(PQCarrierOutputScript(), type));
+    BOOST_CHECK(IsStandard(pqtest::V1OutputScript(), type));
     BOOST_CHECK(type == TX_SCRIPTHASH);
 }
 
@@ -140,7 +178,7 @@ BOOST_AUTO_TEST_CASE(reveal_tx_r_is_standard)
         {PQScheme::DILITHIUM2, 2420, 3},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-        std::vector<CScript> sigs = PQCarrierScriptSigs(MakePayload(cases[i].scheme, cases[i].sigLen));
+        std::vector<CScript> sigs = pqtest::V1ScriptSigs(MakePayload(cases[i].scheme, cases[i].sigLen));
         BOOST_REQUIRE_EQUAL(sigs.size(), cases[i].parts);
         CMutableTransaction tx = TxR(uint256S("22"), sigs);
         std::string reason;
@@ -173,7 +211,7 @@ BOOST_AUTO_TEST_CASE(reveal_inputs_are_standard)
     CCoinsViewCache coins(&coinsDummy);
     coins.ModifyCoins(txc.GetHash())->FromTx(CTransaction(txc), 0);
 
-    std::vector<CScript> sigs = PQCarrierScriptSigs(MakePayload(PQScheme::DILITHIUM2, 2420));
+    std::vector<CScript> sigs = pqtest::V1ScriptSigs(MakePayload(PQScheme::DILITHIUM2, 2420));
     CMutableTransaction txr = TxR(txc.GetHash(), sigs);
     BOOST_CHECK(AreInputsStandard(CTransaction(txr), coins));
     BOOST_CHECK_EQUAL(coins.GetValueIn(CTransaction(txr)), 3 * CARRIER_VALUE);
@@ -197,7 +235,7 @@ BOOST_AUTO_TEST_CASE(reveal_rejected_when_scriptsig_too_big)
 
 BOOST_AUTO_TEST_CASE(reveal_rejected_when_scriptsig_is_not_push_only)
 {
-    std::vector<CScript> sigs = PQCarrierScriptSigs(MakePayload(PQScheme::FALCON512, 654));
+    std::vector<CScript> sigs = pqtest::V1ScriptSigs(MakePayload(PQScheme::FALCON512, 654));
     sigs[0] << OP_DUP;
     CMutableTransaction tx = TxR(uint256S("22"), sigs);
     std::string reason;
@@ -239,7 +277,7 @@ BOOST_AUTO_TEST_CASE(reveal_min_relay_fee)
     } cases[] = {{"falcon 1 part", PQScheme::FALCON512, 657}, {"falcon 2 parts", PQScheme::FALCON512, 700}, {"dilithium 3 parts", PQScheme::DILITHIUM2, 2420}};
     BOOST_TEST_MESSAGE("hard dust limit " << nHardDustLimit << " koinu, soft dust limit " << nDustLimit << " koinu");
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-        std::vector<CScript> sigs = PQCarrierScriptSigs(MakePayload(cases[i].scheme, cases[i].sigLen));
+        std::vector<CScript> sigs = pqtest::V1ScriptSigs(MakePayload(cases[i].scheme, cases[i].sigLen));
         CMutableTransaction txr = TxR(uint256S("22"), sigs);
         const unsigned int size = SerializedSize(txr);
         const CAmount fee = GetWhippetMinRelayFee(CTransaction(txr), size, false);
@@ -247,6 +285,97 @@ BOOST_AUTO_TEST_CASE(reveal_min_relay_fee)
         // Carrier outputs are not dust, so the reveal pays the size-based rate only.
         BOOST_CHECK_EQUAL(fee, ::minRelayTxFeeRate.GetFee(size));
         // And a reveal funded by the 1 WHT carriers has far more than that to pay with.
+        BOOST_CHECK_LT(fee, (CAmount)sigs.size() * CARRIER_VALUE);
+    }
+}
+
+BOOST_AUTO_TEST_CASE(v2_carrier_and_reveal_are_standard)
+{
+    const struct {
+        PQScheme scheme;
+        size_t sigLen;
+        size_t parts;
+    } cases[] = {
+        {PQScheme::FALCON512, 400, 1},
+        {PQScheme::FALCON512, 657, 2},
+        {PQScheme::FALCON512, 666, 2},
+        {PQScheme::DILITHIUM2, 2420, 3},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        PQPayload p = MakePayload(cases[i].scheme, cases[i].sigLen);
+        CMutableTransaction txc = TxCV2(p);
+        BOOST_REQUIRE_EQUAL(txc.vout.size(), 2 + cases[i].parts);
+        std::string reason;
+        BOOST_CHECK_MESSAGE(Standard(txc, reason), "TX_C case " << i << ": " << reason);
+
+        CCoinsView coinsDummy;
+        CCoinsViewCache coins(&coinsDummy);
+        coins.ModifyCoins(txc.GetHash())->FromTx(CTransaction(txc), 0);
+        CMutableTransaction txr = TxR(txc.GetHash(), V2ScriptSigs(p));
+        BOOST_CHECK_MESSAGE(Standard(txr, reason), "TX_R case " << i << ": " << reason);
+        BOOST_CHECK_MESSAGE(AreInputsStandard(CTransaction(txr), coins), "inputs, case " << i);
+        BOOST_CHECK_LT(GetTransactionWeight(CTransaction(txr)), MAX_STANDARD_TX_WEIGHT);
+    }
+}
+
+// A full part is the largest scriptSig that policy accepts: 1,649 of 1,650 bytes.
+BOOST_AUTO_TEST_CASE(v2_full_part_fits_the_scriptsig_limit)
+{
+    PQPayload p = MakePayload(PQScheme::DILITHIUM2, 2420);
+    std::vector<CScript> sigs = V2ScriptSigs(p);
+    BOOST_REQUIRE_EQUAL(sigs.size(), 3u);
+    BOOST_CHECK_EQUAL(sigs[0].size(), 1649u);
+    BOOST_CHECK_EQUAL(sigs[1].size(), 1649u);
+    BOOST_CHECK_LT(sigs[2].size(), 1649u);
+    std::string reason;
+    BOOST_CHECK_MESSAGE(Standard(TxR(uint256S("22"), sigs), reason), reason);
+
+    // One byte more and the builder refuses, and so does policy.
+    CMutableTransaction tx = TxR(uint256S("22"), sigs);
+    tx.vin[0].scriptSig << Bytes(1, 0x42); // 1,649 + 2 = 1,651 bytes
+    BOOST_REQUIRE_EQUAL(tx.vin[0].scriptSig.size(), 1651u);
+    BOOST_CHECK(!Standard(tx, reason));
+    BOOST_CHECK_EQUAL(reason, "scriptsig-size");
+}
+
+// The redeem script has one sigop. Relay counts it against the P2SH limit.
+BOOST_AUTO_TEST_CASE(v2_redeem_script_sigops)
+{
+    std::vector<CScript> redeems = V2Redeems(MakePayload(PQScheme::FALCON512, 400));
+    BOOST_REQUIRE_EQUAL(redeems.size(), 1u);
+    BOOST_CHECK_EQUAL(redeems[0].size(), 211u);
+    BOOST_CHECK_EQUAL(redeems[0].GetSigOpCount(true), 1u);
+}
+
+// A reveal the sender has not signed is not standard to spend: the redeem script needs the signature.
+BOOST_AUTO_TEST_CASE(v2_reveal_without_signature_is_not_a_part)
+{
+    PQPayload p = MakePayload(PQScheme::FALCON512, 400);
+    std::vector<CScript> sigs = V2ScriptSigs(p);
+    BOOST_REQUIRE_EQUAL(PQCarrierScriptSigVersion(sigs[0]), 2u);
+    CScript unsignedSs;
+    BOOST_REQUIRE(PQCarrierPartUnsignedScriptSigV2(p.scheme, p.pubkey, p.sig, 0, 0, ParseHex(V2_SENDER), unsignedSs));
+    BOOST_CHECK_LT(unsignedSs.size(), sigs[0].size());
+    PQCarrierPartV2 part;
+    std::string err;
+    BOOST_CHECK(!PQParseCarrierPartV2(unsignedSs, part, err));
+}
+
+// Size and fee of the version 2 reveals, recorded for doc/pq-phase1.md.
+BOOST_AUTO_TEST_CASE(v2_reveal_min_relay_fee)
+{
+    const struct {
+        const char* name;
+        PQScheme scheme;
+        size_t sigLen;
+    } cases[] = {{"falcon 1 part", PQScheme::FALCON512, 400}, {"falcon 2 parts", PQScheme::FALCON512, 657}, {"dilithium 3 parts", PQScheme::DILITHIUM2, 2420}};
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        std::vector<CScript> sigs = V2ScriptSigs(MakePayload(cases[i].scheme, cases[i].sigLen));
+        CMutableTransaction txr = TxR(uint256S("22"), sigs);
+        const unsigned int size = SerializedSize(txr);
+        const CAmount fee = GetWhippetMinRelayFee(CTransaction(txr), size, false);
+        BOOST_TEST_MESSAGE(cases[i].name << ": " << size << " bytes, minimum relay fee " << fee << " koinu");
+        BOOST_CHECK_EQUAL(fee, ::minRelayTxFeeRate.GetFee(size));
         BOOST_CHECK_LT(fee, (CAmount)sigs.size() * CARRIER_VALUE);
     }
 }
