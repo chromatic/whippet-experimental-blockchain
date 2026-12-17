@@ -96,7 +96,9 @@ class TxDownloadTest(BitcoinTestFramework):
         # set up full nodes
         self.nodes = []
         # Node 0 is going to be our testsubject that is connected to a bunch of nasty peers
-        self.nodes.append(start_node(0, self.options.tmpdir, ["-debug=net", "-debug=mempool", "-peertimeout=999999999"]))
+        # -txannounce=5000 pins the per-peer cap to the value this test sends.
+        # The default is higher so that a full block of transactions can be announced (see doc/tx-relay.md).
+        self.nodes.append(start_node(0, self.options.tmpdir, ["-debug=net", "-debug=mempool", "-peertimeout=999999999", "-txannounce=%d" % MAX_PEER_TX_ANNOUNCEMENTS]))
         # Node 1 is going to be our honest peer
         self.nodes.append(start_node(1, self.options.tmpdir, ["-debug=net", "-debug=mempool", "-peertimeout=999999999"]))
 

@@ -119,6 +119,7 @@ testScripts = [
     'wallet-dump.py',
     'listtransactions.py',
     'p2p-policy.py',
+    'relay_rate.py',
     # vv Tests less than 60s vv
     'p2p-acceptblock.py',
     'sendheaders.py',

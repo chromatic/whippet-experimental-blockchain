@@ -52,15 +52,6 @@ struct IteratorComparator
 
 /** Maximum number of in-flight transactions from a peer */
 static constexpr int32_t MAX_PEER_TX_IN_FLIGHT = 100;
-/**
- * Maximum number of transactions to consider for requesting, per peer.
- *
- * It provides a reasonable DoS limit to per-peer memory usage spent on
- * announcements, while covering peers continuously sending INVs at the maximum
- * rate for several minutes (see INVENTORY_BROADCAST_MAX), while not receiving
- * the actual transaction (from any peer) in response to requests for them.
- */
-static constexpr int32_t MAX_PEER_TX_ANNOUNCEMENTS = 5000;
 /** How many microseconds to delay requesting transactions from inbound peers */
 static constexpr int64_t NONPREF_PEER_TX_DELAY = 2 * 1000000; // 2 seconds
 /** How many microseconds to delay requesting transactions from overloaded peers */
@@ -69,6 +60,25 @@ static constexpr int64_t OVERLOADED_PEER_TX_DELAY = 2 * 1000000;
 static constexpr int64_t GETDATA_TX_INTERVAL = 30 * 1000000; // 30 seconds
 /** Limit to avoid sending big packets. Not used in processing incoming GETDATA for compatibility */
 static const unsigned int MAX_GETDATA_SZ = 1000;
+
+/** The relay limits, read once. They are command line options so an operator can lower them. */
+static unsigned int InvBroadcastInterval()
+{
+    static const unsigned int n = (unsigned int)std::max<int64_t>(0, GetArg("-invinterval", INVENTORY_BROADCAST_INTERVAL));
+    return n;
+}
+
+static unsigned int InvBroadcastMax()
+{
+    static const unsigned int n = (unsigned int)std::max<int64_t>(1, GetArg("-invmax", INVENTORY_BROADCAST_MAX));
+    return n;
+}
+
+static size_t MaxPeerTxAnnouncements()
+{
+    static const size_t n = (size_t)std::max<int64_t>(1, GetArg("-txannounce", MAX_PEER_TX_ANNOUNCEMENTS));
+    return n;
+}
 
 struct COrphanTx {
     // When modifying, adapt the copy of this definition in tests/DoS_tests.
@@ -594,7 +604,7 @@ void AddTxAnnouncement(CNode* node, const uint256& txhash, int64_t current_time)
     AssertLockHeld(cs_main); // For g_txrequest
     NodeId nodeid = node->GetId();
 
-    if (!node->fWhitelisted && g_txrequest.Count(nodeid) >= MAX_PEER_TX_ANNOUNCEMENTS) {
+    if (!node->fWhitelisted && g_txrequest.Count(nodeid) >= MaxPeerTxAnnouncements()) {
         // Too many queued announcements from this peer
         return;
     }
@@ -3242,7 +3252,7 @@ bool SendMessages(CNode* pto, CConnman& connman, const std::atomic<bool>& interr
         std::vector<CInv> vInv;
         {
             LOCK(pto->cs_inventory);
-            vInv.reserve(std::max<size_t>(pto->vInventoryBlockToSend.size(), INVENTORY_BROADCAST_MAX));
+            vInv.reserve(std::max<size_t>(pto->vInventoryBlockToSend.size(), InvBroadcastMax()));
 
             // Add blocks
             BOOST_FOREACH(const uint256& hash, pto->vInventoryBlockToSend) {
@@ -3259,7 +3269,7 @@ bool SendMessages(CNode* pto, CConnman& connman, const std::atomic<bool>& interr
             if (pto->nNextInvSend < current_time) {
                 fSendTrickle = true;
                 // Use half the delay for outbound peers, as there is less privacy concern for them.
-                pto->nNextInvSend = PoissonNextSend(current_time, INVENTORY_BROADCAST_INTERVAL >> !pto->fInbound);
+                pto->nNextInvSend = PoissonNextSend(current_time, InvBroadcastInterval() >> !pto->fInbound);
             }
 
             // Time to send but the peer has requested we not relay transactions.
@@ -3322,7 +3332,7 @@ bool SendMessages(CNode* pto, CConnman& connman, const std::atomic<bool>& interr
                 // especially since we have many peers and some will draw much shorter delays.
                 unsigned int nRelayedTransactions = 0;
                 LOCK(pto->cs_filter);
-                while (!vInvTx.empty() && nRelayedTransactions < INVENTORY_BROADCAST_MAX) {
+                while (!vInvTx.empty() && nRelayedTransactions < InvBroadcastMax()) {
                     // Fetch the top element from the heap
                     std::pop_heap(vInvTx.begin(), vInvTx.end(), compareInvMempoolOrder);
                     std::set<uint256>::iterator it = vInvTx.back();
