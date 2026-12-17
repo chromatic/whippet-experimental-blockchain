@@ -188,9 +188,27 @@ An address encodes the 33-byte commitment (algorithm byte, then the SHA256 of th
 
 SegWit counts signatures at a quarter of their size. Without it a PQ signature pays full size and sits in the scriptSig, inside the txid. A soft fork can't add a discount any other way. We accept that for the first version, on one condition: the measurement below has to show that full-size spends are workable at 6-second blocks. If they aren't, SegWit moves ahead of the opcode. A later witness form can reuse the same algorithm bytes and context string.
 
-### Measure first
+### What we measured
 
-Before porting anything, measure xanimo's Whippet branch (`pq/checksigpq-inhouse-1.5.0`) on regtest: the size of each spend, how many fit in a block, and how long a node takes to connect a block full of them with an empty signature cache. The branch has no ML-DSA-87.
+We measured xanimo's Whippet branch (`pq/checksigpq-inhouse-1.5.0`) on regtest, with the two ML-DSA-87 commits cherry-picked onto it. For each algorithm we filled one block with single-input spends, then timed `invalidateblock` followed by `reconsiderblock` on a node with an empty signature cache. Whippet has SegWit off on every network. The "SegWit" columns come from throwaway patches that turned it on in regtest, so they show what the cost would be and nothing more. The machine was a busy laptop, so treat the times as rough.
+
+| Algorithm | Spends per block, no SegWit | Spends per block, SegWit | Verify ms, no SegWit (1 thread / default) | Verify ms, SegWit (1 thread / default) |
+|---|---|---|---|---|
+| ECDSA | 5,211 | 7,372 | 621 / 221 | 1,190 / 345 |
+| Falcon-512 | 600 | 1,979 | 124 / 32 | 256 / 114 |
+| ML-DSA-44 | 259 | 963 | 125 / 61 | 197 / 63 |
+| ML-DSA-87 | 135 | 521 | 51 / 17 | 207 / 89 |
+| SLH-DSA-SHA2-128s | 124 | 479 | 89 / 45 | 579 / 131 |
+| SHRINCS (stateless path only) | 167 | 638 | 120 / 42 | 335 / 115 |
+
+What the table says:
+
+- **Verify time doesn't force SegWit.** With default threads, a full block of any algorithm connects in under 350 ms without SegWit, and in under 100 ms for every PQ algorithm. That is well inside a 6-second block. This meets the condition set in "What we give up without SegWit", so the opcode can ship first.
+- **SegWit buys capacity.** For the PQ algorithms it fits about 3 to 4 times as many spends in a block. For ECDSA it fits about 1.4 times as many. The price is storage and bandwidth: if every block were full, about 14 GB a day without SegWit against about 56 GB with it.
+- **Capacity is the real limit.** A block of ML-DSA-87 spends holds 135 of them without SegWit, which is about 22 spends a second. That is the number to weigh against expected traffic. Whippet doesn't get much traffic today.
+- **Where the time goes.** Most of the transaction loop was hashing and setup, not signature checks. Lazy hashing (the patch posted to xanimo) cut the warm loop from 51 ms to 28 ms. These measurements were taken before it.
+
+We didn't measure real propagation of full-size PQ blocks between nodes.
 
 ### The envelope is separate
 
@@ -223,7 +241,7 @@ Phase 2 must leave three things ready:
 
 We read the interpreter, script header, `script.cpp`, error enum, and flag diffs on `pqc-opcode-bip341`. We read the rescue header and params diff on `pqc-checksigpq`, and `doc/pq-rescue.md`. We read Whippet's opcode map, flag enum, sigop limits, and `UAPMintHeight` plumbing.
 
-We didn't read the reference `validation.cpp`, `policy.cpp`, `miner.cpp`, `init.cpp`, or RPC diffs in detail. We didn't read Ed's libdogecoin code, only the two BIPs and PR #8's review thread. Nothing was built or run. A summariser read the #4123 thread for us, so its counts and review claims are less reliable than the code.
+We didn't read the reference `validation.cpp`, `policy.cpp`, `miner.cpp`, `init.cpp`, or RPC diffs in detail. We didn't read Ed's libdogecoin code, only the two BIPs and PR #8's review thread. Nothing was built or run for that reading. The measurements above came later. A summariser read the #4123 thread for us, so its counts and review claims are less reliable than the code.
 
 ## Open items for the builder
 
@@ -231,7 +249,7 @@ We didn't read the reference `validation.cpp`, `policy.cpp`, `miner.cpp`, `init.
 2. Find where `validation.cpp` can build spent-output data for `InitPQ` in `CheckInputs`, the mempool path, and block connection.
 3. Choose the address encoding for a bare `TX_PQ` output.
 4. Decide whether the spend-time sigop count for bare PQ inputs lands before or with the opcode.
-5. Measure worst-case block validation time (a block of maximum ML-DSA-44 checks) on Whippet hardware, then choose the ML-DSA sigop weight.
+5. Choose the ML-DSA sigop weight. The regtest numbers above are in. Repeat them on Whippet's mining hardware first.
 6. Check the licences of the vendored files, including the `mldsa-native` LICENSE text.
 7. Write the tests. Port `checksigpq_tests.cpp`, the three functional scripts, and the known-answer vectors, replacing PQClean vectors with ACVP and Wycheproof ML-DSA-44 vectors. Add Whippet cases for activation at a height, a reorg across activation, Falcon and SLH-DSA passing as unknown but refused by policy, and rejection of non-canonical ML-DSA encodings (signature hints, wrong lengths).
 8. Choose the SLH-DSA verifier.
