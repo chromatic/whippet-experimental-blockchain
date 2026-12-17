@@ -122,11 +122,26 @@ static const unsigned int AVG_LOCAL_ADDRESS_BROADCAST_INTERVAL = 24 * 24 * 60;
 /** Average delay between peer address broadcasts in seconds. */
 static const unsigned int AVG_ADDRESS_BROADCAST_INTERVAL = 30;
 /** Average delay between trickled inventory transmissions in seconds.
- *  Blocks and whitelisted receivers bypass this, outbound peers get half this delay. */
-static const unsigned int INVENTORY_BROADCAST_INTERVAL = 5;
+ *  Blocks and whitelisted receivers bypass this. Outbound peers get half this delay, which
+ *  rounds down to no delay at 1, so a node sends to the peers it opened as often as it can.
+ *  Override with -invinterval. */
+static const unsigned int INVENTORY_BROADCAST_INTERVAL = 1;
 /** Maximum number of inventory items to send per transmission.
- *  Limits the impact of low-fee transaction floods. */
-static const unsigned int INVENTORY_BROADCAST_MAX = 7 * INVENTORY_BROADCAST_INTERVAL;
+ *  Limits the impact of low-fee transaction floods. With the interval above, a peer that
+ *  connected to us can be told about up to this many transactions per second. A full block
+ *  every 6 seconds is about 870 per second, so this has to be more than that.
+ *  Override with -invmax. */
+static const unsigned int INVENTORY_BROADCAST_MAX = 1000;
+/**
+ * Maximum number of transactions to consider for requesting, per peer.
+ *
+ * It provides a reasonable DoS limit to per-peer memory usage spent on
+ * announcements, while covering peers continuously sending INVs at the rate a
+ * full block needs for about half a minute (see INVENTORY_BROADCAST_MAX), while not
+ * receiving the actual transaction (from any peer) in response to requests for them.
+ * Override with -txannounce.
+ */
+static const unsigned int MAX_PEER_TX_ANNOUNCEMENTS = 20000;
 /** Average delay between feefilter broadcasts in seconds. */
 static const unsigned int AVG_FEEFILTER_BROADCAST_INTERVAL = 10 * 60;
 /** Maximum feefilter broadcast delay after significant change. */
