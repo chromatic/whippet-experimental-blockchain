@@ -8,11 +8,16 @@ Two regtest nodes that enforce standardness (-acceptnonstdtxn=0, which regtest
 does not do by default), so a transaction that relays here is one that policy
 accepts. Node 0 builds, sends, and mines. Node 1 only receives by relay.
 
+Carrier version 2: the redeem script of each carrier holds the sender's key
+(the key that signs input 0 of TX_C), so only the sender can reveal it.
+
   - Dilithium2 (FIPS 204 ML-DSA-44): sign the base transaction, build TX_C
-    with three carriers, mine it, reveal through TX_R, mine it, decode the key
-    and signature back, and verify them against the commitment on chain.
+    with three carriers, mine it, reveal through TX_R (createpqreveal, then
+    signpqreveal), mine it, decode the key and signature back, and verify them
+    against the commitment on chain. A node that does not hold the sender's key
+    cannot sign the reveal, and the unsigned reveal does not pass script checks.
   - Falcon-512: the node has no Falcon library, so the key and signature are
-    synthetic bytes. One part (657-byte signature) and two parts (700 bytes)
+    synthetic bytes. One part (400-byte signature) and two parts (657 bytes)
     must round trip, and the Falcon crypto RPCs must refuse.
   - The reveal fee: the default (miner rate) reveal is mined. One that pays
     only the relay rate relays but is left in the mempool by the miner.
@@ -49,8 +54,12 @@ class PQPhase1Test(BitcoinTestFramework):
         self.used = set()
 
     def setup_network(self):
+        # -blockprioritysize=0 keeps the miner from taking one transaction a block for free. It adds the
+        # highest priority transaction before it checks the fee, so a reveal that pays too little can get in
+        # when it happens to rank first. Version 2 reveals carry an ECDSA signature, whose length varies,
+        # and that is enough to change the order.
         self.nodes = start_nodes(self.num_nodes, self.options.tmpdir,
-                                 [["-acceptnonstdtxn=0", "-debug"]] * self.num_nodes)
+                                 [["-acceptnonstdtxn=0", "-debug", "-blockprioritysize=0"]] * self.num_nodes)
         connect_nodes_bi(self.nodes, 0, 1)
         self.is_network_split = False
         self.sync_all()
@@ -61,11 +70,19 @@ class PQPhase1Test(BitcoinTestFramework):
         self.nodes[0].generate(n)
         sync_blocks(self.nodes)
 
+    def make_p2pkh_funding(self, count):
+        """Pay the wallet to fresh P2PKH addresses. Ed's rule: input 0 of TX_C must be a P2PKH spend with a
+        compressed key. regtest coinbases pay to a bare public key, so they cannot be input 0."""
+        node = self.nodes[0]
+        for _ in range(count):
+            node.sendtoaddress(node.getnewaddress(), 12)
+        self.mine()
+
     def funding(self):
-        """A matured, unused UTXO with room for three 1 WHT carriers."""
+        """A matured, unused P2PKH UTXO with room for three 1 WHT carriers."""
         for utxo in self.nodes[0].listunspent():
             key = (utxo["txid"], utxo["vout"])
-            if key not in self.used and utxo["amount"] >= 10:
+            if key not in self.used and utxo["amount"] >= 10 and utxo["scriptPubKey"].startswith("76a914"):
                 self.used.add(key)
                 return utxo
         raise AssertionError("no funding UTXO left")
@@ -87,11 +104,13 @@ class PQPhase1Test(BitcoinTestFramework):
         utxo = utxo or self.funding()
         base = base or self.make_base(utxo)
         msg = node.getpqsighash(base, 0, utxo["scriptPubKey"])
-        built = node.createpqcarrier(base, scheme, pub, sig, CARRIER)
+        # The key that signs input 0 goes into every carrier's redeem script.
+        sender = node.validateaddress(utxo["address"])["pubkey"]
+        built = node.createpqcarrier(base, scheme, pub, sig, CARRIER, sender)
         signed = node.signrawtransaction(built["hex"])
         assert signed["complete"]
         txid = node.sendrawtransaction(signed["hex"])
-        return {"txid": txid, "hex": signed["hex"], "built": built, "base": base, "msg": msg, "utxo": utxo}
+        return {"txid": txid, "hex": signed["hex"], "built": built, "base": base, "msg": msg, "utxo": utxo, "sender": sender}
 
     def commitment_on_chain(self, node, carrier):
         """The 32 bytes after the tag in TX_C's OP_RETURN, read back from the node."""
@@ -101,20 +120,25 @@ class PQPhase1Test(BitcoinTestFramework):
         assert script.startswith("6a24"), script
         return script[4:12], script[12:]
 
-    def reveal(self, carrier, scheme, pub, sig, **kwargs):
+    def unsigned_reveal(self, carrier, scheme, pub, sig, **kwargs):
         node = self.nodes[0]
-        args = [carrier["txid"], carrier["built"]["carrier_vouts"], scheme, pub, sig, node.getnewaddress()]
+        args = [carrier["txid"], carrier["built"]["carrier_vouts"], scheme, pub, sig, node.getnewaddress(), carrier["sender"]]
         args += [kwargs["feeperkb"]] if "feeperkb" in kwargs else []
         return node.createpqreveal(*args)
+
+    def reveal(self, carrier, scheme, pub, sig, **kwargs):
+        """TX_R, signed by node 0's wallet, which holds the sender's key."""
+        return self.nodes[0].signpqreveal(self.unsigned_reveal(carrier, scheme, pub, sig, **kwargs)["hex"])
 
     # -- the test ----------------------------------------------------------
 
     def run_test(self):
         self.mine(101)
+        self.make_p2pkh_funding(8)
 
         self.test_dilithium()
-        self.test_falcon(657, 1)
-        self.test_falcon(700, 2)
+        self.test_falcon(400, 1)
+        self.test_falcon(657, 2)
         self.test_reveal_fee()
         self.test_refusals()
 
@@ -127,6 +151,11 @@ class PQPhase1Test(BitcoinTestFramework):
         msg = node0.getpqsighash(base, 0, utxo["scriptPubKey"])
         sig = node0.signpq("dilithium2", key["privkey"], msg)
         assert node0.verifypq("dilithium2", key["pubkey"], msg, sig)
+
+        # A signature over some other base can never verify, so TX_C is refused before any coins are locked.
+        sender = node0.validateaddress(utxo["address"])["pubkey"]
+        assert_raises_jsonrpc(-8, "signature does not verify", node0.createpqcarrier,
+                              self.make_base(utxo), "dilithium2", key["pubkey"], sig, CARRIER, sender)
 
         carrier = self.send_carrier("dilithium2", key["pubkey"], sig, utxo, base)
         assert_equal(carrier["msg"], msg)
@@ -146,6 +175,13 @@ class PQPhase1Test(BitcoinTestFramework):
         self.mine()
         assert_greater_than(node1.getrawtransaction(carrier["txid"], 1)["confirmations"], 0)
 
+        # Nobody but the sender can reveal. Node 1 relayed and mined TX_C and sees every carrier output, but its
+        # wallet does not hold the sender's key, so it cannot sign. The unsigned reveal, with no signature
+        # in it, fails script verification.
+        unsigned = self.unsigned_reveal(carrier, "dilithium2", key["pubkey"], sig)
+        assert_raises_jsonrpc(None, "Private key not available", node1.signpqreveal, unsigned["hex"])
+        assert_raises_jsonrpc(None, "script-verify-flag", node1.sendrawtransaction, unsigned["hex"])
+
         revealed = self.reveal(carrier, "dilithium2", key["pubkey"], sig)
         txr = node0.sendrawtransaction(revealed)
         sync_mempools(self.nodes)
@@ -154,10 +190,13 @@ class PQPhase1Test(BitcoinTestFramework):
 
         # Read everything back from the chain, through the other node.
         got = node1.decodepqcarrier(node1.getrawtransaction(txr))
+        assert_equal(got["version"], 2)
         assert_equal(got["scheme"], "dilithium2")
         assert_equal(got["pubkey"], key["pubkey"])
         assert_equal(got["sig"], sig)
         assert_equal(got["parts"], 3)
+        assert_equal(got["sender_pubkey"], carrier["sender"])
+        assert_equal(got["restore_index"], 0)
         tag, commitment = self.commitment_on_chain(node1, carrier)
         assert_equal(tag, TAGS["dilithium2"])
         assert_equal(commitment, got["commitment"])
@@ -180,6 +219,7 @@ class PQPhase1Test(BitcoinTestFramework):
         assert_greater_than(node1.getrawtransaction(txr, 1)["confirmations"], 0)
 
         got = node1.decodepqcarrier(node1.getrawtransaction(txr))
+        assert_equal(got["version"], 2)
         assert_equal(got["scheme"], "falcon512")
         assert_equal(got["pubkey"], pub)
         assert_equal(got["sig"], sig)
@@ -222,8 +262,8 @@ class PQPhase1Test(BitcoinTestFramework):
         # Not a carrier: TX_C's first output is a payment.
         fresh = self.send_carrier("falcon512", pub, pattern(657, 0x52))
         self.mine()
-        assert_raises_jsonrpc(None, "not a PQ carrier", node0.createpqreveal,
-                              fresh["txid"], [0], "falcon512", pub, pattern(657, 0x52), node0.getnewaddress())
+        assert_raises_jsonrpc(None, "not the PQ carrier output", node0.createpqreveal,
+                              fresh["txid"], [0, 1], "falcon512", pub, pattern(657, 0x52), node0.getnewaddress(), fresh["sender"])
 
         # No Falcon library: generate, sign, and verify all refuse.
         assert_raises_jsonrpc(None, "Falcon", node0.generatepqkeypair, "falcon512")

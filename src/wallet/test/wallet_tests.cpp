@@ -3,6 +3,12 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include "core_io.h"
+#include "pqcarrier.h"
+#include "pqcommit.h"
+#include "rpc/client.h"
+#include "script/interpreter.h"
+#include "test/pq_test_util.h"
 #include "txmempool.h"
 #include "wallet/wallet.h"
 
@@ -16,6 +22,7 @@
 #include "validation.h"
 #include "wallet/test/wallet_test_fixture.h"
 
+#include <boost/algorithm/string.hpp>
 #include <boost/foreach.hpp>
 #include <boost/test/unit_test.hpp>
 #include <univalue.h>
@@ -590,6 +597,91 @@ BOOST_FIXTURE_TEST_CASE(derive_new_child_key_test, WalletTestingSetup)
     // Verify the child public key matches the expected value
     std::string derivedPubKeyHex = HexStr(childPubKey.begin(), childPubKey.end());
     BOOST_CHECK_EQUAL(derivedPubKeyHex, expectedPubKeyHex);
+}
+
+
+// signpqreveal signs each input of an unsigned PQ reveal with the wallet key that is in its redeem script.
+BOOST_FIXTURE_TEST_CASE(signpqreveal_uses_the_sender_key, WalletTestingSetup)
+{
+    CKey sender, stranger;
+    sender.MakeNewKey(true);
+    stranger.MakeNewKey(true);
+    {
+        LOCK(pwalletMain->cs_wallet);
+        BOOST_REQUIRE(pwalletMain->AddKeyPubKey(sender, sender.GetPubKey()));
+    }
+    const CPubKey senderPub = sender.GetPubKey(), strangerPub = stranger.GetPubKey();
+    const std::vector<unsigned char> senderBytes(senderPub.begin(), senderPub.end());
+    const std::vector<unsigned char> strangerBytes(strangerPub.begin(), strangerPub.end());
+
+    // Two parts of a Falcon payload, as createpqreveal builds them, spending two carrier outputs.
+    const PQPayload payload = pqtest::MakePayload(PQScheme::FALCON512, 654);
+    struct Reveal {
+        CMutableTransaction tx;
+        std::vector<CScript> carrierOutputs;
+    };
+    Reveal r[2];
+    const std::vector<unsigned char>* senders[2] = {&senderBytes, &strangerBytes};
+    for (int which = 0; which < 2; which++) {
+        r[which].tx.vin.resize(2);
+        r[which].tx.vout.push_back(CTxOut(COIN, CScript() << OP_TRUE));
+        for (size_t i = 0; i < 2; i++) {
+            r[which].tx.vin[i].prevout = COutPoint(uint256S("1234"), i);
+            BOOST_REQUIRE(PQCarrierPartUnsignedScriptSigV2(payload.scheme, payload.pubkey, payload.sig, i, 0, *senders[which], r[which].tx.vin[i].scriptSig));
+            CScript redeem;
+            BOOST_REQUIRE(PQCarrierPartRedeemScriptV2(payload.scheme, payload.pubkey, payload.sig, i, 0, *senders[which], redeem));
+            r[which].carrierOutputs.push_back(GetScriptForDestination(CScriptID(redeem)));
+        }
+    }
+
+    JSONRPCRequest request;
+    request.strMethod = "signpqreveal";
+    request.fHelp = false;
+    BOOST_REQUIRE(tableRPC["signpqreveal"]);
+
+    // The wallet holds the key in the first reveal, so it signs, and every input then runs under the standard rules.
+    request.params = UniValue(UniValue::VARR);
+    request.params.push_back(EncodeHexTx(CTransaction(r[0].tx)));
+    UniValue result = (*tableRPC["signpqreveal"]->actor)(request);
+    CMutableTransaction signedTx;
+    BOOST_REQUIRE(DecodeHexTx(signedTx, result.get_str()));
+    const CTransaction finished(signedTx);
+    BOOST_REQUIRE_EQUAL(finished.vin.size(), 2u);
+    for (size_t i = 0; i < 2; i++) {
+        ScriptError err = SCRIPT_ERR_OK;
+        BOOST_CHECK_MESSAGE(VerifyScript(finished.vin[i].scriptSig, r[0].carrierOutputs[i], NULL, STANDARD_SCRIPT_VERIFY_FLAGS,
+                                         TransactionSignatureChecker(&finished, i, COIN), &err),
+                            "input " << i << ": script error " << (int)err);
+    }
+    PQPayload decoded;
+    PQCarrierHeader hdr;
+    std::string error;
+    std::vector<CScript> sigs;
+    for (size_t i = 0; i < finished.vin.size(); i++)
+        sigs.push_back(finished.vin[i].scriptSig);
+    BOOST_REQUIRE_MESSAGE(PQParseCarrierV2(sigs, decoded, hdr, error), error);
+    BOOST_CHECK(decoded.pubkey == payload.pubkey && decoded.sig == payload.sig);
+
+    // A reveal for a key the wallet does not hold is refused, and so is a reveal that is already signed.
+    request.params = UniValue(UniValue::VARR);
+    request.params.push_back(EncodeHexTx(CTransaction(r[1].tx)));
+    try {
+        (*tableRPC["signpqreveal"]->actor)(request);
+        BOOST_ERROR("a reveal for a key the wallet lacks was signed");
+    } catch (const UniValue& e) {
+        BOOST_CHECK_MESSAGE(find_value(e, "message").get_str().find("Private key not available") != std::string::npos, find_value(e, "message").get_str());
+    }
+    request.params = UniValue(UniValue::VARR);
+    request.params.push_back(EncodeHexTx(finished));
+    try {
+        (*tableRPC["signpqreveal"]->actor)(request);
+        BOOST_ERROR("a signed reveal was signed again");
+    } catch (const UniValue& e) {
+        BOOST_CHECK_MESSAGE(find_value(e, "message").get_str().find("Not an unsigned PQ reveal") != std::string::npos, find_value(e, "message").get_str());
+    }
+    request.params = UniValue(UniValue::VARR);
+    request.params.push_back("nothex");
+    BOOST_CHECK_THROW((*tableRPC["signpqreveal"]->actor)(request), UniValue);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

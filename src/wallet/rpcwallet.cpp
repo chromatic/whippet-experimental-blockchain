@@ -14,6 +14,7 @@
 #include "net.h"
 #include "policy/policy.h"
 #include "policy/rbf.h"
+#include "pqcarrier.h"
 #include "rpc/server.h"
 #include "script/sign.h"
 #include "timedata.h"
@@ -484,6 +485,56 @@ UniValue listaddressgroupings(const JSONRPCRequest& request)
         jsonGroupings.push_back(jsonGrouping);
     }
     return jsonGroupings;
+}
+
+UniValue signpqreveal(const JSONRPCRequest& request)
+{
+    if (!EnsureWalletIsAvailable(request.fHelp))
+        return NullUniValue;
+
+    if (request.fHelp || request.params.size() != 1)
+        throw runtime_error(
+            "signpqreveal \"txhex\"\n"
+            "\nSign an unsigned post-quantum reveal (TX_R from createpqreveal) with the wallet. Each input needs the\n"
+            "key that is in its redeem script, which is the key that signed input 0 of TX_C. Only that ECDSA key is\n"
+            "used. The node holds no post-quantum private key, and none is read or stored here."
+            + HelpRequiringPassphrase() + "\n"
+            "\nArguments:\n"
+            "1. \"txhex\"   (string, required) the unsigned TX_R from createpqreveal\n"
+            "\nResult:\n"
+            "\"hex\"   (string) TX_R, ready to send. Nothing is sent.\n"
+            "\nExamples:\n"
+            + HelpExampleCli("signpqreveal", "\"txhex\"")
+            + HelpExampleRpc("signpqreveal", "\"txhex\"")
+        );
+
+    CMutableTransaction tx;
+    if (!DecodeHexTx(tx, request.params[0].get_str(), true))
+        throw JSONRPCError(RPC_DESERIALIZATION_ERROR, "TX decode failed");
+
+    LOCK2(cs_main, pwalletMain->cs_wallet);
+
+    EnsureWalletIsUnlocked();
+
+    std::vector<PQRevealInputV2> inputs;
+    std::string error;
+    if (!PQRevealInputsV2(CTransaction(tx), inputs, error))
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "Not an unsigned PQ reveal: " + error);
+
+    std::vector<std::vector<unsigned char> > sigs;
+    for (size_t i = 0; i < inputs.size(); i++) {
+        const CPubKey sender(inputs[i].senderKey);
+        CKey key;
+        if (!pwalletMain->GetKey(sender.GetID(), key) || key.GetPubKey() != sender)
+            throw JSONRPCError(RPC_WALLET_ERROR, strprintf("Private key not available for the sender key of input %u (%s)", i, HexStr(inputs[i].senderKey)));
+        std::vector<unsigned char> der;
+        if (!key.Sign(inputs[i].sighash, der))
+            throw JSONRPCError(RPC_WALLET_ERROR, strprintf("Signing input %u failed", i));
+        sigs.push_back(der);
+    }
+    if (!PQFinishRevealV2(tx, sigs, error))
+        throw JSONRPCError(RPC_WALLET_ERROR, "Cannot finish the reveal: " + error);
+    return EncodeHexTx(CTransaction(tx));
 }
 
 UniValue signmessage(const JSONRPCRequest& request)
@@ -3224,6 +3275,7 @@ static const CRPCCommand commands[] =
     //  --------------------- ------------------------    -----------------------    ----------
     { "rawtransactions",    "fundrawtransaction",       &fundrawtransaction,       false,  {"hexstring","options"} },
     { "hidden",             "resendwallettransactions", &resendwallettransactions, true,   {} },
+    { "pq",                 "signpqreveal",             &signpqreveal,             true,   {"txhex"} },
     { "wallet",             "abandontransaction",       &abandontransaction,       false,  {"txid"} },
     { "wallet",             "addmultisigaddress",       &addmultisigaddress,       true,   {"nrequired","keys","account"} },
     { "wallet",             "addwitnessaddress",        &addwitnessaddress,        true,   {"address"} },
