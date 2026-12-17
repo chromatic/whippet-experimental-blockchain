@@ -54,8 +54,12 @@ class PQPhase1Test(BitcoinTestFramework):
         self.used = set()
 
     def setup_network(self):
+        # -blockprioritysize=0 keeps the miner from taking one transaction a block for free. It adds the
+        # highest priority transaction before it checks the fee, so a reveal that pays too little can get in
+        # when it happens to rank first. Version 2 reveals carry an ECDSA signature, whose length varies,
+        # and that is enough to change the order.
         self.nodes = start_nodes(self.num_nodes, self.options.tmpdir,
-                                 [["-acceptnonstdtxn=0", "-debug"]] * self.num_nodes)
+                                 [["-acceptnonstdtxn=0", "-debug", "-blockprioritysize=0"]] * self.num_nodes)
         connect_nodes_bi(self.nodes, 0, 1)
         self.is_network_split = False
         self.sync_all()
