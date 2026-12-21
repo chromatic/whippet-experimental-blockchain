@@ -255,6 +255,34 @@ BOOST_AUTO_TEST_CASE(falcon_only_where_accepted)
     BOOST_CHECK(!Params(CBaseChainParams::TESTNET).GetConsensus(0).fCheckSigPQFalcon);
 }
 
+BOOST_AUTO_TEST_CASE(activation_by_network)
+{
+    // Mainnet never schedules the opcode, whatever the height. Nothing in 1.5.0 may change
+    // mainnet consensus, so a change here has to be deliberate.
+    const CChainParams& main = Params(CBaseChainParams::MAIN);
+    BOOST_CHECK_EQUAL(main.GetConsensus(0).nCheckSigPQHeight, std::numeric_limits<int>::max());
+    CBlockIndex far;
+    far.nHeight = std::numeric_limits<int>::max() - 1;
+    BOOST_CHECK(!IsCheckSigPQEnabled(&far, main));
+    BOOST_CHECK(!IsCheckSigPQEnabled(NULL, main));
+    BOOST_CHECK(!main.GetConsensus(0).fCheckSigPQFalcon);
+    BOOST_CHECK(!main.GetConsensus(0).fCheckSigPQShrincs);
+
+    // Testnet turns it on at a fixed height, and not before. Falcon-512 and SHRINCS stay off.
+    const CChainParams& test = Params(CBaseChainParams::TESTNET);
+    const int h = test.GetConsensus(0).nCheckSigPQHeight;
+    BOOST_REQUIRE(h > 0 && h < std::numeric_limits<int>::max());
+    CBlockIndex below, at;
+    below.nHeight = h - 2; // the next block is h - 1
+    at.nHeight = h - 1;    // the next block is h
+    BOOST_CHECK(!IsCheckSigPQEnabled(&below, test));
+    BOOST_CHECK(IsCheckSigPQEnabled(&at, test));
+    BOOST_CHECK(!test.GetConsensus(0).fCheckSigPQShrincs);
+
+    // Regtest has it from genesis.
+    BOOST_CHECK(IsCheckSigPQEnabled(NULL, Params(CBaseChainParams::REGTEST)));
+}
+
 BOOST_AUTO_TEST_CASE(bad_signature)
 {
     PQSpend s;

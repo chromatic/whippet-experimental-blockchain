@@ -3780,7 +3780,9 @@ static bool IsSuperMajority(int minVersion, const CBlockIndex* pstart, unsigned 
 bool IsCheckSigPQEnabled(const CBlockIndex* pindexPrev, const CChainParams& chainparams)
 {
     const int nHeight = pindexPrev == NULL ? 0 : pindexPrev->nHeight + 1;
-    return nHeight >= chainparams.GetConsensus(0).nCheckSigPQHeight;
+    const int nActivation = chainparams.GetConsensus(0).nCheckSigPQHeight;
+    // The largest int means not scheduled, so even a block at that height does not enable it.
+    return nActivation != std::numeric_limits<int>::max() && nHeight >= nActivation;
 }
 
 bool ProcessNewBlock(const CChainParams& chainparams, const std::shared_ptr<const CBlock> pblock, bool fForceProcessing, bool *fNewBlock)
